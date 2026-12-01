@@ -360,6 +360,38 @@ describe('verifying', () => {
     assert.match(h.stdout.text, /Every failure was there before this deploy, so a rollback will not fix it\./);
   });
 
+  test('a live check that throws after the deploy is a failed verification: rollback block, summary, exit 1', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-crash-'));
+    try {
+      const file = join(dir, 'summary.md');
+      const h = harness({
+        env: { ...ENV, GITHUB_STEP_SUMMARY: file },
+        checkLive: (n) => { if (n === 1) return report(); throw new Error(`Invalid URL ${TOKEN}\nsecond line`); },
+      });
+      assert.equal(await h.run(), 1);
+      assert.equal(h.calls.length, 2, 'both projects were deployed');
+      const text = h.stdout.text;
+      assert.match(text, /attempt 1: the live check could not run \(Invalid URL \*\*\* second line\)/);
+      assert.match(text, /✗ The live check could not run after 120 s: Invalid URL \*\*\* second line/);
+      assert.match(text, /counts as a failed verification/);
+      assert.match(text, /Roll back \(nothing was rolled back for you\)/);
+      for (const id of ['prj_fakeweb', 'prj_fakeapi']) assert.ok(text.includes(`VERCEL_PROJECT_ID=${id} ${CLI} rollback <previous-deployment-url>`), id);
+      const summary = readFileSync(file, 'utf8');
+      assert.match(summary, /\*\*could not run\*\*/);
+      assert.match(summary, /rollback <previous-deployment-url>/);
+      assert.ok(!h.all().includes(TOKEN) && !summary.includes(TOKEN));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a live check that throws once after the deploy, then passes, is a pass', async () => {
+    const h = harness({ checkLive: (n) => { if (n === 2) throw new Error('boom'); return report(); } });
+    assert.equal(await h.run(), 0);
+    assert.match(h.stdout.text, /attempt 1: the live check could not run \(boom\)/);
+    assert.match(h.stdout.text, /Live check passed/);
+  });
+
   test('a live check that crashes before the deploy does not stop the deploy', async () => {
     const h = harness({ checkLive: (n) => { if (n === 1) throw new Error('boom'); return report(); } });
     assert.equal(await h.run(), 0);

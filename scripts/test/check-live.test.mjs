@@ -316,6 +316,33 @@ describe('check-live against local servers', () => {
     assert.equal(report.api_url, null);
   });
 
+  test('a relative jwks_uri fails its check instead of stopping the run', async () => {
+    state.metadata = (req, res) => json(res, 200, { issuer: `${issuer.url}/`, protected_resources: [store.url], scopes_supported: ['poppy:browser-sign-in'], jwks_uri: '/.well-known/jwks.json' });
+    const report = await check();
+    const c = byId(report, 'issuer.jwks');
+    assert.equal(c.status, 'fail');
+    assert.match(c.message, /GET \/\.well-known\/jwks\.json failed \(invalid URL\)/);
+    assert.deepEqual(failing(report), ['issuer.jwks']);
+  });
+
+  test('an API url that is not a URL fails the API checks instead of stopping the run', async () => {
+    state.poppyDoc = ((doc) => () => ({ ...doc(), apis: [{ type: 'openapi', url: 'not a url' }] }))(state.poppyDoc);
+    const report = await check();
+    assert.equal(byId(report, 'poppy.apis').status, 'fail');
+  });
+
+  test('an authorize redirect to a malformed Location fails its check instead of stopping the run', async () => {
+    state.authorize = (req, res) => res.writeHead(302, { location: 'http://[not-a-host' }).end();
+    const c = byId(await check(), 'login.authorize');
+    assert.equal(c.status, 'fail');
+    assert.match(c.message, /which is not a valid URL/);
+  });
+
+  test('a bad store or API URL from the caller is an argument error, not a check', async () => {
+    await assert.rejects(checkLive({ storeUrl: 'not a url' }), /storeUrl: /);
+    await assert.rejects(checkLive({ storeUrl: 'https://example.com', apiUrl: 'ftp://x' }), /apiUrl: /);
+  });
+
   test('text a server sends back is one line and capped in the report', async () => {
     state.authorize = (req, res) => res.writeHead(302, { location: `${store.url}/auth/callback?error=access_denied&error_description=${encodeURIComponent(`line one\n\u001b[2Jline two ${'x'.repeat(3000)}`)}` }).end();
     const c = byId(await check(), 'login.authorize');

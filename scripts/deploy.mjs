@@ -36,7 +36,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkLive, parseOrigin, renderTable } from './check-live.mjs';
+import { checkLive, oneLine, parseOrigin, renderTable } from './check-live.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Where the Vercel CLI is installed from its lockfile, relative to the repository root. */
@@ -355,14 +355,34 @@ export async function run({ argv, env, root, stdout = process.stdout, stderr = p
 
   out(`Verifying ${config.storeUrl}...`);
   const started = d.now();
+  // Production is deployed by now, so a live check that throws must not end the run without the rollback block: it
+  // counts as a failed attempt, and as a failed verification if it is the last one.
   let report;
+  let crash;
   for (let attempt = 1; ; attempt++) {
-    report = await d.checkLive({ storeUrl: config.storeUrl, timeout: CHECK_TIMEOUT_MS });
-    if (report.ok) break;
+    try {
+      report = await d.checkLive({ storeUrl: config.storeUrl, timeout: CHECK_TIMEOUT_MS });
+      crash = undefined;
+    } catch (error) {
+      report = undefined;
+      crash = redact(oneLine(error?.message ?? String(error)));
+    }
+    if (report?.ok) break;
     if (d.now() - started >= VERIFY_WINDOW_MS) break;
-    const ids = report.checks.filter((c) => c.status === 'fail').map((c) => c.id);
-    out(`  attempt ${attempt}: ${ids.length} ${ids.length === 1 ? 'error' : 'errors'} (${ids.join(', ')}); checking again in ${VERIFY_INTERVAL_MS / 1000} s`);
+    const ids = report ? report.checks.filter((c) => c.status === 'fail').map((c) => c.id) : [];
+    out(`  attempt ${attempt}: ${report ? `${ids.length} ${ids.length === 1 ? 'error' : 'errors'} (${ids.join(', ')})` : `the live check could not run (${crash})`}; checking again in ${VERIFY_INTERVAL_MS / 1000} s`);
     await d.sleep(VERIFY_INTERVAL_MS);
+  }
+
+  if (!report) {
+    out(`\n✗ The live check could not run after ${VERIFY_WINDOW_MS / 1000} s: ${crash}`);
+    out('That counts as a failed verification: the deploy is live but unverified.\n');
+    out('Check the site by hand (npm run check:live -- <store-url>), and roll back if it is broken.');
+    out();
+    for (const line of rollbackBlock(config, deployed)) out(line);
+    summary.push(`- Live check of ${config.storeUrl}: **could not run** (${crash}), so the deploy is unverified`);
+    summary.push('', ...rollbackBlock(config, deployed).map((l) => `    ${l}`));
+    return finish(1);
   }
 
   if (report.ok) {

@@ -214,7 +214,14 @@ function makeRequester({ timeout, dead }) {
     };
   }
   return async (url, options = {}) => {
-    const host = new URL(url).host;
+    // A URL from a remote document (jwks_uri, an API's url) can be relative or malformed: that fails its check, it
+    // doesn't stop the run.
+    let host;
+    try {
+      host = new URL(url).host;
+    } catch {
+      return { error: 'invalid URL' };
+    }
     if (dead.has(host)) return { skipped: `${host} does not resolve` };
     let last;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -245,7 +252,11 @@ function outcome(res) {
  */
 export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAULT_TIMEOUT_MS, local = false, deps = {}, now = Date.now() }) {
   const d = { lookup: dnsLookup, resolveCname: dnsResolveCname, readCertificate, ...deps };
-  const store = new URL(storeUrl);
+  // The two URLs the caller passes are checked here; every URL taken from a remote answer is parsed inside a try below.
+  const storeArg = parseOrigin(storeUrl, { local });
+  if (storeArg.error) throw new TypeError(`storeUrl: ${storeArg.error}`);
+  const store = storeArg.url;
+  if (apiOverride !== undefined && parseOrigin(apiOverride, { local }).error) throw new TypeError(`apiUrl: ${parseOrigin(apiOverride, { local }).error}`);
   const dead = new Set(); // hosts that did not resolve: requests to them are skipped, not timed out
   const request = makeRequester({ timeout, dead });
   const results = new Map();
@@ -623,7 +634,12 @@ export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAU
         if (eq > 0) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
       }
       if (isRedirect(res) && res.location) {
-        const next = new URL(res.location, url);
+        let next;
+        try {
+          next = new URL(res.location, url);
+        } catch {
+          return fail('login.authorize', `GET ${url.origin}${url.pathname} redirects to ${JSON.stringify(res.location)}, which is not a valid URL`, "Auth0 did not send the browser to a usable address. Check the tenant's Universal Login settings, its custom domain, and the app's Allowed Callback URLs.");
+        }
         const error = next.searchParams.get('error');
         if (error) return fail('login.authorize', `Auth0 refused the sign-in request: it redirects to ${next.origin}${next.pathname} with error=${error}${next.searchParams.get('error_description') ? ` (${next.searchParams.get('error_description')})` : ''}`, "Check, on the tenant, that the app's Allowed Callback URLs include <store>/auth/callback, that the client ID belongs to this tenant, and that the API audience exists. The error description names the setting.");
         if (next.host !== issuerHost) return fail('login.authorize', `the authorize request leaves the issuer: it redirects to ${next.origin}${next.pathname} instead of showing a login page`, "Auth0 did not show its login page. Check the tenant's Universal Login settings and the app's configuration (Allowed Callback URLs, the connection enabled for the app).");
