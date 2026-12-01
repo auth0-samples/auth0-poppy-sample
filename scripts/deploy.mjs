@@ -6,6 +6,7 @@
 //   npm run deploy -- --only api       one project: api or web
 //   npm run deploy -- --dry-run        print the plan (the token redacted) and run nothing
 //   npm run deploy -- --no-verify      skip the live check before and after
+//   npm run deploy -- --allow-branch   deploy a branch other than main (the script refuses it otherwise)
 //
 // Environment (names only; values never print):
 //   VERCEL_TOKEN            a Vercel token for your team. Optional on your own machine if the Vercel CLI is logged in
