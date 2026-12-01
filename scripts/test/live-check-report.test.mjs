@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CHECKS } from '../check-live.mjs';
-import { readReport, renderMarkdown } from '../live-check-report.mjs';
+import { MAX_TEXT, inert, readReport, renderMarkdown } from '../live-check-report.mjs';
+
+const ZWJ = '\u200D';
 
 const SCRIPT = fileURLToPath(new URL('../live-check-report.mjs', import.meta.url));
 const RUN = 'https://github.com/example/repo/actions/runs/42';
@@ -42,6 +44,44 @@ describe('renderMarkdown', () => {
     assert.match(md, /\| ✗ \| `dns\.issuer` \| dns\.issuer \\\| is broken \|/);
   });
 
+  test('text from a remote answer cannot mention, link, embed or break out in the issue', () => {
+    const hostile = report(['login.authorize']);
+    const c = hostile.checks.find((x) => x.id === 'login.authorize');
+    c.message = 'redirects to https://evil.example with error=x (ping @octocat and @auth0/admins, see #1) [click](https://evil.example) ![p](https://evil.example/p.png) <img src=x onerror=alert(1)> &#64;sneaky\n::error::fake\n- injected list item';
+    c.fix = `**${'A'.repeat(5000)}**`;
+    hostile.issuer = 'https://auth.example.com/@octocat';
+    hostile.checks.find((x) => x.id === 'dns.store').id = '`dns.store` @octocat';
+    const md = renderMarkdown(hostile, { runUrl: RUN });
+    // no mention survives: every @ is followed by a zero-width joiner, and an entity can't spell one
+    assert.doesNotMatch(md, /@[A-Za-z0-9]/);
+    assert.ok(md.includes(`@${ZWJ}octocat`));
+    assert.ok(md.includes(`@${ZWJ}auth0/admins`));
+    assert.ok(md.includes('\\&#'));
+    // no issue reference
+    assert.doesNotMatch(md, /#\d/);
+    // no Markdown link, image or HTML tag, other than the workflow's own run link
+    const body = md.replace(`[workflow run](${RUN})`, '');
+    assert.doesNotMatch(body, /(?<!\\)\[[^\]]*(?<!\\)\]\(/);
+    assert.doesNotMatch(body, /(?<!\\)!(?<!\\)\[/);
+    assert.doesNotMatch(body, /(?<!\\)<img/);
+    // one line: the injected workflow command and list item stay inside the message
+    assert.doesNotMatch(md, /^::error::/m);
+    assert.doesNotMatch(md, /^- injected/m);
+    // capped
+    const fixLine = md.split('\n').find((l) => l.includes('How to fix'));
+    assert.ok(fixLine.length < MAX_TEXT.fix * 2 + 50, `fix line is ${fixLine.length} characters`);
+    assert.ok(fixLine.includes('…'));
+    // the id is reduced to the characters our ids use, so it stays code
+    assert.ok(md.includes('`dns.storeoctocat`'));
+    // the run link, which is the workflow's own, stays a link
+    assert.ok(md.includes(`[workflow run](${RUN})`));
+  });
+
+  test('a run URL that is not a plain https URL is dropped', () => {
+    const md = renderMarkdown(report(), { runUrl: 'javascript:alert(1)' });
+    assert.doesNotMatch(md, /workflow run/);
+  });
+
   test('a passing report says so and lists no problems', () => {
     const md = renderMarkdown(report());
     assert.match(md, /^### Live check passed\n/);
@@ -52,6 +92,34 @@ describe('renderMarkdown', () => {
     const md = renderMarkdown({ ok: false, error: 'The check itself failed: boom', checks: [] }, { runUrl: RUN });
     assert.match(md, /^### Live check did not run/);
     assert.match(md, /boom/);
+  });
+});
+
+describe('inert', () => {
+  test('neutralises mentions with a zero-width joiner, and issue references before a digit', () => {
+    assert.equal(inert('mail ops@example.com or @team'), `mail ops@${ZWJ}example.com or @${ZWJ}team`);
+    assert.equal(inert('see #42, not a#b'), `see #${ZWJ}42, not a#b`);
+  });
+
+  test('backslash-escapes Markdown and HTML punctuation, ampersands included', () => {
+    assert.equal(inert('[a](b) ![c](d) <e> *f* `h` |i| ~j~ &k \\l'), '\\[a\\](b) \\!\\[c\\](d) \\<e\\> \\*f\\* \\`h\\` \\|i\\| \\~j\\~ \\&k \\\\l');
+    // parentheses and underscores stay, so URLs such as ?client_id=x (and the text around them) read normally
+    assert.equal(inert('GET https://x.example/a?client_id=1 (twice)'), 'GET https://x.example/a?client_id=1 (twice)');
+  });
+
+  test('makes one line, without control characters', () => {
+    assert.equal(inert('a\nb\r\nc\u001b[31md\u2028e'), 'a b c \\[31md e');
+  });
+
+  test('cuts a long string to the cap, counted in characters, and marks the cut', () => {
+    const out = inert('é'.repeat(50), 10);
+    assert.equal([...out].length, 10);
+    assert.ok(out.endsWith('…'));
+    assert.equal(inert('short', 10), 'short');
+  });
+
+  test('leaves plain text alone', () => {
+    assert.equal(inert('GET https://api.example.com/health answers 503'), 'GET https://api.example.com/health answers 503');
   });
 });
 

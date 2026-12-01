@@ -79,6 +79,17 @@ const META = new Map(CHECKS.map((c) => [c.id, c]));
 const ROLE_LABEL = { store: 'Store', api: 'API', issuer: 'Issuer' };
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const MAX_LINE = 1000;
+/**
+ * Messages quote what servers answered (a Location, an error_description, a header). Make each one line of printable
+ * text, at most MAX_LINE characters, so a hostile or broken answer can't move the terminal cursor, start a line of its
+ * own in a CI log, or bloat the report.
+ */
+export function oneLine(text) {
+  const clean = String(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ');
+  const chars = [...clean];
+  return chars.length > MAX_LINE ? `${chars.slice(0, MAX_LINE - 1).join('')}…` : clean;
+}
 const isLoopback = (hostname) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
 
 // ---- Helpers that need no network ------------------------------------------------------------------------------------
@@ -246,7 +257,7 @@ export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAU
   const record = (id, status, message, fix) => {
     const check = META.get(id);
     const severity = status === 'fail' ? 'error' : status === 'warn' ? 'warning' : check.severity;
-    results.set(id, { id, severity, title: check.title, status, message, ...(fix ? { fix } : {}) });
+    results.set(id, { id, severity, title: check.title, status, message: oneLine(message), ...(fix ? { fix: oneLine(fix) } : {}) });
   };
   const pass = (id, message) => record(id, 'pass', message);
   const fail = (id, message, fix) => record(id, META.get(id).severity === 'error' ? 'fail' : 'warn', message, fix);

@@ -316,6 +316,15 @@ describe('check-live against local servers', () => {
     assert.equal(report.api_url, null);
   });
 
+  test('text a server sends back is one line and capped in the report', async () => {
+    state.authorize = (req, res) => res.writeHead(302, { location: `${store.url}/auth/callback?error=access_denied&error_description=${encodeURIComponent(`line one\n\u001b[2Jline two ${'x'.repeat(3000)}`)}` }).end();
+    const c = byId(await check(), 'login.authorize');
+    assert.equal(c.status, 'fail');
+    assert.doesNotMatch(c.message, /[\u0000-\u001f]/);
+    assert.ok([...c.message].length <= 1000);
+    assert.ok(c.message.endsWith('…'));
+  });
+
   test('a network error is retried once', async () => {
     let calls = 0;
     state.health = (req, res) => {

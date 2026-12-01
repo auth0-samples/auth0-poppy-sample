@@ -275,7 +275,7 @@ Problems
 
 ### Run it on a schedule
 
-[`live-check.yml`](../.github/workflows/live-check.yml) runs it every hour, with no secrets, and writes the result to the run's summary. While it fails there is **one** open issue, "Live demo is failing Poppy checks", with the label `live-check`, the failing checks, their fixes and a link to the run. Each later failing run updates that issue in place; the first run that passes comments "Recovered" and closes it. A manual run with a `store_url` of its own reports in the run but leaves the issue alone.
+[`live-check.yml`](../.github/workflows/live-check.yml) runs it every hour, with no secrets, and writes the result to the run's summary. While it fails there is **one** open issue, "Live demo is failing Poppy checks", with the label `live-check`, the failing checks, their fixes and a link to the run. Each later failing run updates that issue in place; the first run that passes comments "Recovered" and closes it. The issue quotes what servers answered, so that text is escaped first: it can't mention anyone, link an issue, or add a link, an image or HTML, and each quote is cut to a fixed length. A manual run with a `store_url` of its own reports in the run but leaves the issue alone.
 
 In your own copy of the repository, set the `LIVE_STORE_URL` variable (**Settings → Secrets and variables → Actions → Variables**) to your store's URL; until it is set, a copy's scheduled runs do not start. [GitHub disables scheduled workflows after 60 days without repository activity](#scheduled-workflows-stop-after-60-days); re-enable the workflow as described there.
 
