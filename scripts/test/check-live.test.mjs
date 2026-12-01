@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { lookup as realLookup } from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,30 @@ import { CHECKS, checkLive, describeTlsError, evaluateCertificate, parseOrigin, 
 
 const SCRIPT = fileURLToPath(new URL('../check-live.mjs', import.meta.url));
 const TIMEOUT = 3000;
+const ISSUER_DNS_FIX = "The Auth0 tenant or its custom domain is unreachable. Check the tenant's status and the custom domain's CNAME.";
+
+const dnsError = (code) => Object.assign(new Error(`getaddrinfo ${code}`), { code });
+/**
+ * A resolver for the tests: every .invalid name is NXDOMAIN (as the real one answers, but without asking it, so the
+ * tests don't depend on this machine's DNS), `script[hostname]` lists what each successive lookup does, and anything
+ * else goes to the real resolver (only IP addresses reach it here). Records every lookup in `calls`.
+ */
+function resolver(script = {}) {
+  const calls = [];
+  const lookup = async (hostname, options) => {
+    calls.push(hostname);
+    const steps = script[hostname];
+    if (steps) {
+      const step = steps[Math.min(calls.filter((h) => h === hostname).length, steps.length) - 1];
+      if (step === 'hang') return new Promise(() => {});
+      if (step !== 'ok') throw dnsError(step);
+      return [{ address: '192.0.2.1', family: 4 }];
+    }
+    if (hostname.endsWith('.invalid')) throw dnsError('ENOTFOUND');
+    return realLookup(hostname, options);
+  };
+  return { lookup, calls, count: (hostname) => calls.filter((h) => h === hostname).length };
+}
 
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
@@ -105,7 +130,11 @@ describe('check-live against local servers', () => {
     };
   });
 
-  const check = (extra = {}) => checkLive({ storeUrl: store.url, timeout: TIMEOUT, local: true, ...extra });
+  let slept;
+  const check = ({ deps, ...extra } = {}) => {
+    slept = [];
+    return checkLive({ storeUrl: store.url, timeout: TIMEOUT, local: true, deps: { lookup: resolver().lookup, sleep: async (ms) => slept.push(ms), ...deps }, ...extra });
+  };
   const byId = (report, id) => report.checks.find((c) => c.id === id);
   const failing = (report) => report.checks.filter((c) => c.status === 'fail').map((c) => c.id);
 
@@ -314,6 +343,63 @@ describe('check-live against local servers', () => {
     assert.equal(report.ok, true);
     assert.equal(byId(report, 'api.health').status, 'skip');
     assert.equal(report.api_url, null);
+  });
+
+  describe('DNS', () => {
+    const HOST = 'auth.flaky.test';
+    const flaky = (steps) => {
+      state.issuerOrigin = `https://${HOST}`;
+      return resolver({ [HOST]: steps });
+    };
+
+    for (const code of ['ENOTFOUND', 'ENODATA']) {
+      test(`${code} is definitive: the host is dead at once, with no retry`, async () => {
+        const dns = flaky([code]);
+        const c = (await check({ deps: { lookup: dns.lookup } })).checks.find((x) => x.id === 'dns.issuer');
+        assert.equal(dns.count(HOST), 1);
+        assert.deepEqual(slept, []);
+        assert.equal(c.status, 'fail');
+        assert.match(c.message, new RegExp(`${HOST.replaceAll('.', '\\.')} does not resolve \\(${code}`));
+        assert.ok(c.fix.startsWith(ISSUER_DNS_FIX));
+      });
+    }
+
+    for (const code of ['EAI_AGAIN', 'ESERVFAIL']) {
+      test(`${code} is retried once after a short delay; a success on the retry passes`, async () => {
+        const dns = flaky([code, 'ok']);
+        const c = (await check({ deps: { lookup: dns.lookup } })).checks.find((x) => x.id === 'dns.issuer');
+        assert.equal(dns.count(HOST), 2);
+        assert.deepEqual(slept, [1000]);
+        assert.equal(c.status, 'pass');
+        assert.match(c.message, /resolves \(on the second try\)/);
+      });
+    }
+
+    test('a lookup that times out is retried too', async () => {
+      const dns = flaky(['hang', 'ok']);
+      const c = (await check({ timeout: 200, deps: { lookup: dns.lookup } })).checks.find((x) => x.id === 'dns.issuer');
+      assert.equal(dns.count(HOST), 2);
+      assert.equal(c.status, 'pass');
+    });
+
+    test('a transient error twice fails, and says it may be transient', async () => {
+      const dns = flaky(['EAI_AGAIN', 'EAI_AGAIN']);
+      const report = await check({ deps: { lookup: dns.lookup } });
+      const c = report.checks.find((x) => x.id === 'dns.issuer');
+      assert.equal(dns.count(HOST), 2);
+      assert.equal(c.status, 'fail');
+      assert.equal(report.ok, false);
+      assert.match(c.message, /could not be resolved \(EAI_AGAIN, twice\): the DNS error may be transient/);
+      assert.match(c.fix, /Run the check again; if it keeps failing: The Auth0 tenant or its custom domain is unreachable/);
+      // like a dead host, what needs it is skipped rather than reported again
+      assert.equal(report.checks.find((x) => x.id === 'issuer.metadata').status, 'skip');
+    });
+
+    test('a transient error, then NXDOMAIN on the retry, is reported as NXDOMAIN', async () => {
+      const dns = flaky(['EAI_AGAIN', 'ENOTFOUND']);
+      const c = (await check({ deps: { lookup: dns.lookup } })).checks.find((x) => x.id === 'dns.issuer');
+      assert.match(c.message, /does not resolve \(ENOTFOUND/);
+    });
   });
 
   test('a relative jwks_uri fails its check instead of stopping the run', async () => {

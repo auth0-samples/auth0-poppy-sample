@@ -36,6 +36,9 @@ const CONCURRENCY = 4;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const EXPIRY_WARNING_DAYS = 14;
 const MAX_REDIRECTS = 5;
+/** DNS answers that settle it: the name doesn't exist (NXDOMAIN), or has no address records. Anything else is retried. */
+const DEFINITIVE_DNS = new Set(['ENOTFOUND', 'ENODATA']);
+const DNS_RETRY_DELAY_MS = 1000;
 const USER_AGENT = 'drift-bean-check-live';
 const SYMBOL = { pass: '✓', warn: '!', fail: '✗', skip: '-' };
 const ISSUER_DNS_FIX = "The Auth0 tenant or its custom domain is unreachable. Check the tenant's status and the custom domain's CNAME.";
@@ -251,7 +254,7 @@ function outcome(res) {
  * `deps` replaces DNS and the certificate probe.
  */
 export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAULT_TIMEOUT_MS, local = false, deps = {}, now = Date.now() }) {
-  const d = { lookup: dnsLookup, resolveCname: dnsResolveCname, readCertificate, ...deps };
+  const d = { lookup: dnsLookup, resolveCname: dnsResolveCname, readCertificate, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...deps };
   // The two URLs the caller passes are checked here; every URL taken from a remote answer is parsed inside a try below.
   const storeArg = parseOrigin(storeUrl, { local });
   if (storeArg.error) throw new TypeError(`storeUrl: ${storeArg.error}`);
@@ -281,18 +284,34 @@ export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAU
     const url = new URL(origin);
     if (!probes.has(url.host)) {
       probes.set(url.host, (async () => {
+        const resolve = async () => (await withTimeout(d.lookup(url.hostname, { all: true }), timeout)).map((a) => a.address);
         let dns;
         try {
-          dns = { ok: true, addresses: (await withTimeout(d.lookup(url.hostname, { all: true }), timeout)).map((a) => a.address) };
-        } catch (err) {
-          let cname;
-          try {
-            [cname] = await withTimeout(d.resolveCname(url.hostname), timeout);
-          } catch {
-            /* no CNAME either */
+          dns = { ok: true, addresses: await resolve() };
+        } catch (first) {
+          // NXDOMAIN or an answer with no address is definitive. Anything else (EAI_AGAIN, SERVFAIL, a timeout) may be
+          // a blip on the resolver's side, so ask once more before calling the host dead and opening an alert.
+          let err = first;
+          let retried = false;
+          if (!DEFINITIVE_DNS.has(first.code)) {
+            retried = true;
+            await d.sleep(DNS_RETRY_DELAY_MS);
+            try {
+              dns = { ok: true, addresses: await resolve(), retried };
+            } catch (second) {
+              err = second;
+            }
           }
-          dns = { ok: false, code: err.code ?? 'ERROR', cname };
-          dead.add(url.host);
+          if (!dns) {
+            let cname;
+            try {
+              [cname] = await withTimeout(d.resolveCname(url.hostname), timeout);
+            } catch {
+              /* no CNAME either */
+            }
+            dns = { ok: false, code: err.code ?? 'ERROR', cname, transient: !DEFINITIVE_DNS.has(err.code), retried };
+            dead.add(url.host);
+          }
         }
         const tls = dns.ok && !local && url.protocol === 'https:' ? await d.readCertificate(url.hostname, Number(url.port) || 443, timeout) : undefined;
         return { dns, tls };
@@ -305,8 +324,12 @@ export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAU
     const { hostname } = new URL(origin);
     const label = ROLE_LABEL[role];
     const { dns, tls } = await probe(origin);
-    if (dns.ok) pass(`dns.${role}`, `${label} host ${hostname} resolves`);
-    else {
+    if (dns.ok) pass(`dns.${role}`, `${label} host ${hostname} resolves${dns.retried ? ' (on the second try)' : ''}`);
+    else if (dns.transient) {
+      const message = `${label} host ${hostname} could not be resolved (${dns.code}, ${dns.retried ? 'twice' : 'once'}): the DNS error may be transient`;
+      const then = role === 'issuer' ? ISSUER_DNS_FIX : `Check the DNS records for ${hostname} and that the domain is added to the ${role === 'store' ? 'storefront' : 'API'} project at your host.`;
+      fail(`dns.${role}`, message, `${dns.code} is a resolver failure, not an answer that the name doesn't exist, so it can be a blip on the network that ran the check. Run the check again; if it keeps failing: ${then}`);
+    } else {
       const chain = dns.cname ? `; it is a CNAME to ${dns.cname}, which has no address` : '';
       const message = `${label} host ${hostname} does not resolve (${dns.code}${chain})`;
       if (role === 'issuer') {
