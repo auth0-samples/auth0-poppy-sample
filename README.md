@@ -154,6 +154,8 @@ Run these from the repository root:
 | `npm run agent -- <METHOD> <path>` | Send one request as the scripted agent |
 | `npm run doctor` | Check local configuration, servers and discovery |
 | `npm run tunnel` | Expose both apps through ngrok |
+| `npm run check:live -- <store-url>` | Check a deployed store the way an agent meets it: DNS, TLS, discovery, the tenant, the API and sign-in. Public requests only, no credentials ([details](docs/deploy.md#monitor-a-deployed-store)) |
+| `npm run deploy` | Deploy the API, then the storefront, to Vercel and verify the live site; `-- --dry-run` prints the plan and runs nothing ([details](docs/deploy.md#deploy-from-github)) |
 | `npm run tenant` | Preview sample tenant provisioning; `--yes --write-env` applies it |
 | `npm run check` | Typecheck both apps, run the API tests and the Express storefront's tests |
 

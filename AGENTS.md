@@ -31,6 +31,8 @@ Run from the repository root:
 | Checks | `npm run check` (both app typechecks and API tests) |
 | Scripted-agent checks | `npm run demo`, `npm run smoke` (need the test-agent API running) |
 | Tunnel | `npm run tunnel` (needs ngrok) |
+| Deployed-store check | `npm run check:live -- <store-url> --json` (public requests only; each failure carries a `fix`) |
+| Deploy | `npm run deploy -- --dry-run` prints the plan. A real `npm run deploy` uploads to production: run it only with explicit approval ([docs/deploy.md](docs/deploy.md#deploy-from-github)) |
 
 Before completing any change, run `npm run check`. For API behavior changes, also run `npm run smoke`. Report blocked checks rather than claiming they passed.
 

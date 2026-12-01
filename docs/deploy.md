@@ -2,7 +2,7 @@
 
 Drift Bean Demo is two Node apps: a storefront and its API. Locally, `npm run dev` starts both. On Vercel, deploy them as **two projects connected to one repository**. The deploy button starts the API setup; it does not configure the tenant or deploy both apps in one click.
 
-[Requirements](#what-every-host-needs) · [Vercel](#vercel) · [Keep deployments updated](#keep-your-deployment-up-to-date) · [Production checklist](#production-checklist)
+[Requirements](#what-every-host-needs) · [Vercel](#vercel) · [Keep deployments updated](#keep-your-deployment-up-to-date) · [Deploy from GitHub](#deploy-from-github) · [Monitor a deployed store](#monitor-a-deployed-store) · [Production checklist](#production-checklist)
 
 ## What every host needs
 
@@ -105,6 +105,150 @@ Your copy will still redeploy when you push changes to it. For upstream updates,
 See [Vercel's Git deployment behavior](https://vercel.com/docs/deployments/git) and [Deploy Button documentation](https://vercel.com/docs/deploy-button).
 
 
+## Deploy from GitHub
+
+This repository can deploy itself to the two Vercel projects. [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs [`scripts/deploy.mjs`](../scripts/deploy.mjs) when `apps/` or `package.json` changes on `main`, or when someone with write access starts it from the Actions tab. GitHub holds only a Vercel token and the IDs of your Vercel team and projects. Every other setting (`AUTH0_*`, `APP_BASE_URL`, `POPPY_DOMAIN`, `CARTS_API_URL`, `STOREFRONT_CLIENT_ID`, `POPPY_AGENT_IDS`, the Redis credentials) stays in the two Vercel projects' environment variables, so GitHub never needs them.
+
+It assumes the two Vercel projects exist and are set up as in [Vercel](#vercel) above: Root Directory `apps/carts-api` and `apps/web`, **Include source files outside of the Root Directory** on, and the [environment](#environment) filled in. One thing to decide first: **if a Vercel project is connected to this repository's Git, Vercel already deploys every push to `main`.** Deploy one way or the other. Either disconnect Git (Project → Settings → Git) before you turn this workflow on, or leave the workflow unconfigured.
+
+What a deploy does:
+
+1. Exports the commit with `git archive`, so nothing untracked or ignored (`.env.local`, `node_modules`) is uploaded.
+2. Deploys the **Carts API**, then the **storefront**, each with `npx vercel@<pinned version> deploy --prod --yes`. The Vercel CLI takes the team and project from `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` in the environment instead of from `.vercel/project.json`. The version is pinned in `scripts/deploy.mjs` and changes only when someone changes it.
+3. Runs the [live check](#monitor-a-deployed-store) before the first deploy and after the last, for up to two minutes while the new deployment settles. If it still fails, the run fails and prints the [rollback commands](#roll-back). A failure that was already there before the deploy is marked as such. **It never rolls back by itself.**
+
+### One-time setup
+
+You need admin access to the GitHub repository (only admins can set secrets) and a Vercel team member who can deploy to production.
+
+1. **Create a Vercel token.** In Vercel, open your account's **Settings → Tokens → Create Token**. Set **Scope** to your Vercel team (not your whole account), and give the token an expiry you will remember to renew. A token acts with the permissions of the account that created it, so create it from an account that can deploy to production in your team and nothing more, such as a dedicated team member.
+2. **Find the IDs.** Your team's ID is under **Team Settings → General → Team ID** (`team_…`). Each project's ID is under **Project → Settings → General → Project ID** (`prj_…`). After `npx vercel link`, `.vercel/project.json` holds both as `orgId` and `projectId`.
+3. **Add the secret and the variables.** Put them in a `production` environment, so only a job that is approved to deploy can read the token. Replace `OWNER/REPO` with your repository:
+
+   ```sh
+   gh api --method PUT repos/OWNER/REPO/environments/production      # creates the environment if it is missing
+   gh secret set VERCEL_TOKEN --env production --repo OWNER/REPO       # prompts for the value; it is not echoed
+   gh variable set VERCEL_ORG_ID --env production --repo OWNER/REPO --body "team_..."
+   gh variable set VERCEL_API_PROJECT_ID --env production --repo OWNER/REPO --body "prj_..."
+   gh variable set VERCEL_WEB_PROJECT_ID --env production --repo OWNER/REPO --body "prj_..."
+   gh variable set LIVE_STORE_URL --repo OWNER/REPO --body "https://your-store.example.com"
+   ```
+
+   | Name | Kind | Value |
+   |---|---|---|
+   | `VERCEL_TOKEN` | secret | The token from step 1 |
+   | `VERCEL_ORG_ID` | variable | Your Vercel team's ID |
+   | `VERCEL_API_PROJECT_ID` | variable | The Carts API project's ID |
+   | `VERCEL_WEB_PROJECT_ID` | variable | The storefront project's ID |
+   | `LIVE_STORE_URL` | variable, optional | Your store's public https URL, for the deploy check and the [hourly check](#monitor-a-deployed-store). Without it both use `https://driftbeandemo.com` |
+
+   The IDs and the URL are not secret. Set them on the repository (leave out `--env production`) if you want them there, for example so the hourly check can read `LIVE_STORE_URL`.
+4. **Optional, and recommended: require approval.** In **Settings → Environments → production**, add **Required reviewers** and, under **Deployment branches**, select `main`. Every deploy then waits for a reviewer, and the token reaches no job before that.
+5. **Try it.** In the **Actions** tab choose **Deploy → Run workflow**. If a secret or variable is missing, the first step fails and lists exactly which.
+
+The job runs only in `auth0-samples/auth0-poppy-sample`, and only from `main`. In a copy of this repository, change the repository name in the job's `if:` in `deploy.yml`. It never runs for a pull request or a fork, and the token appears in no log: GitHub masks secrets, and `deploy.mjs` redacts it from everything it prints.
+
+### The two workflows
+
+| Workflow | Runs | Does |
+|---|---|---|
+| [`deploy.yml`](../.github/workflows/deploy.yml) | A push to `main` that changes `apps/**` or `package.json`; **Run workflow**, with a target of `both`, `api` or `web` | Deploys, then checks the live site. One deploy at a time (`deploy-production`); a second waits |
+| [`live-check.yml`](../.github/workflows/live-check.yml) | Hourly, at minute 23; **Run workflow**; and another workflow can call it | Runs the [live check](#monitor-a-deployed-store) and keeps one issue open while it fails |
+
+A change that touches only the docs does not deploy.
+
+### From your own machine
+
+```sh
+read -rs VERCEL_TOKEN && export VERCEL_TOKEN      # or skip it: a logged-in Vercel CLI (npx vercel login) is used
+export VERCEL_ORG_ID=team_...
+export VERCEL_API_PROJECT_ID=prj_...
+export VERCEL_WEB_PROJECT_ID=prj_...
+
+npm run deploy -- --dry-run     # prints the plan, with the token redacted, and runs nothing
+npm run deploy                  # the API, then the storefront, then the live check
+npm run deploy -- --only web    # one project: api or web
+```
+
+| Flag | Effect |
+|---|---|
+| `--only api\|web` | Deploy one project. Only that project's ID is required |
+| `--dry-run` | Print the plan and exit 0. Nothing is exported, deployed or checked |
+| `--no-verify` | Skip the live check before and after |
+| `--allow-branch` | Deploy a branch other than `main`. Without it the script refuses |
+
+It deploys the commit at `HEAD`, not your working tree, and says when you have uncommitted changes. Exit codes: 0 deployed (and verified), 1 a deploy or the check failed, 2 bad usage or missing configuration.
+
+### Roll back
+
+When the live check fails after a deploy, the output ends with the commands for each project that went out. They look like this, with your IDs:
+
+```sh
+VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... npx --yes vercel@<version> list --environment production --status READY
+VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... npx --yes vercel@<version> rollback <previous-deployment-url> --token "$VERCEL_TOKEN"
+```
+
+The first lists the project's production deployments, newest first; take the one before the deploy that failed. Or open the project in Vercel, go to **Deployments**, choose the previous production deployment and **Promote**. A rollback applies to one project, so roll back both when both changed. It does not undo environment variables or Auth0 settings. Vercel can pause automatic assignment of production domains to new deployments after a rollback, so promote the fixed deployment in the dashboard to resume it.
+
+Check first whether the failure is the deploy's. A tenant that is down, for example, fails `dns.issuer` before and after any deploy, and rolling back does not help.
+
+### Scheduled workflows stop after 60 days
+
+GitHub disables scheduled workflows in a public repository after 60 days without repository activity, and `live-check.yml` is one. It then stops without telling you. To turn it back on, open **Actions → Live check** and choose **Enable workflow**, or run `gh workflow enable live-check.yml --repo OWNER/REPO`. A new commit or other repository activity resets the 60 days. A quiet repository that depends on the monitor should have someone check it now and then, or run the check from a scheduler of its own: `npm run check:live -- <store-url>` exits 1 when something is wrong.
+
+## Monitor a deployed store
+
+`npm run check:live` looks at a deployed store the way a real agent does and says what is wrong and how to fix it. It needs the store's URL and nothing else: no credentials, no access to the tenant, only public requests. It works on any Poppy store, not only this sample, though two checks use the sample's routes (see below).
+
+```sh
+npm run check:live -- https://your-store.example.com
+npm run check:live -- https://your-store.example.com --json        # one JSON report, for scripts
+npm run check:live -- https://your-store.example.com --api https://api.example.com
+```
+
+It starts from the store URL and reads everything else from the store's own `/.well-known/poppy.json`: the issuer (your Auth0 tenant or its custom domain), the API (`apis[].url`) and `web.browser_session_endpoint`. `--api` names the API's origin when it is not the one listed there; `--timeout <ms>` changes the 10 second limit on each request. A request that fails on the network is retried once, and at most four run at a time.
+
+### What it checks
+
+| Check ids | What it looks at | A failure means |
+|---|---|---|
+| `dns.store`, `dns.api`, `dns.issuer` | The store, API and issuer hosts resolve | The host is gone or misconfigured. **`dns.issuer` is the one to fear:** the Auth0 tenant or its custom domain is unreachable, and the Poppy Playground stops with `queryA ENOTFOUND auth.<your store>`. The output names the CNAME that no longer resolves |
+| `tls.store`, `tls.api`, `tls.issuer` | A valid certificate. A warning if one expires within 14 days | An expired, mismatched or untrusted certificate, or a managed certificate that is not renewing |
+| `poppy.*` | `/.well-known/poppy.json`: a 200 with JSON, no redirect, no cookie; `protocol_version` `1.0`; `organization.domain` is the store's host; `auth.issuer` is https with a trailing slash; `auth.scopes` lists `poppy:browser-sign-in` when `web` is present; the browser-session endpoint is on the issuer's host; every `apis[].url` is https. `poppy.head` (a warning) checks that HEAD works too | Agents reject the store at discovery. The message names the field |
+| `resource.*` | `/.well-known/oauth-protected-resource` names the store's origin and lists the issuer | Same, from the other discovery document |
+| `issuer.*` | The issuer's `/.well-known/oauth-authorization-server`: the same issuer, trailing slash included; `protected_resources` lists the store; `scopes_supported` includes `poppy:browser-sign-in`; `jwks_uri` has keys | `issuer.protected-resources` failing means Poppy is not enabled for the store on the tenant (or the tenant was rebuilt), so real agents refuse the store at discovery |
+| `api.*` | `GET /health` is 200; the OpenAPI document is 200 with an `openapi` field; an unauthenticated `GET /orders` is 401 with a Bearer or DPoP challenge that names a scope; a garbage `Poppy-Session` with `Poppy-Version: 1.0` is 400 `invalid_session` | The API is down, serves no description of itself, answers without verifying the caller (a 200 here is a security problem), or is not checking Sessions |
+| `login.redirect`, `login.authorize` | `GET /auth/login` redirects (302 or 307) to the issuer's `authorize` endpoint with a `client_id` and a `redirect_uri` on the store. Following that URL (up to five redirects) ends on a 200 page on the issuer's host with no `error=` | A 500 on `/auth/login` means the SDK or the tenant configuration is broken, often because the tenant is unreachable. An `error=` names what Auth0 refused |
+| `domain.same-site` | The store and the issuer share a registrable domain (a warning) | The Playground follows the browser join only within one. Put the tenant on a custom domain under the store's |
+| `consistency.issuer` | `poppy.json`, the login redirect and the issuer's metadata name the same issuer | One deployment is pointed at two tenants |
+
+`/orders` and `/auth/login` are this sample's routes: the first because it is the API's protected route, the second because the Next.js SDK serves it. On a store that routes them differently those two checks report it.
+
+### Reading the output
+
+```text
+✓ dns.store                       Store host driftbeandemo.com resolves
+✗ dns.issuer                      Issuer host resolves
+- issuer.metadata                 skipped: auth.driftbeandemo.com does not resolve
+...
+Problems
+
+✗ dns.issuer (error)
+    What's wrong: Issuer host auth.driftbeandemo.com does not resolve (ENOTFOUND; it is a CNAME to ..., which has no address)
+    How to fix:   The Auth0 tenant or its custom domain is unreachable. Check the tenant's status and the custom domain's CNAME. ...
+```
+
+- `✓` passed, `✗` an error, `!` a warning, `-` skipped. A check is skipped when what it needs is not available, so one broken host shows as one failure, not twenty.
+- Each `✗` and `!` is followed by **What's wrong** and **How to fix**. Fix the first error first: a later one is often its consequence (a 500 on `/auth/login` follows from an unreachable tenant).
+- Exit code 0 means no errors; **warnings do not fail the run**. 1 means at least one error. 2 means bad usage.
+- `--json` prints one report: `ok`, `store_url`, `api_url`, `issuer`, `checked_at`, a `summary` of counts, and `checks`, each with `id`, `severity`, `title`, `status` (`pass`, `fail`, `warn`, `skip`), `message` and, for a failure, `fix`. The ids are stable.
+
+### Run it on a schedule
+
+[`live-check.yml`](../.github/workflows/live-check.yml) runs it every hour, with no secrets, and writes the result to the run's summary. While it fails there is **one** open issue, "Live demo is failing Poppy checks", with the label `live-check`, the failing checks, their fixes and a link to the run. Each later failing run updates that issue in place; the first run that passes comments "Recovered" and closes it. A manual run with a `store_url` of its own reports in the run but leaves the issue alone.
+
+In your own copy of the repository, set the `LIVE_STORE_URL` variable (**Settings → Secrets and variables → Actions → Variables**) to your store's URL; until it is set, a copy's scheduled runs do not start. [GitHub disables scheduled workflows after 60 days without repository activity](#scheduled-workflows-stop-after-60-days); re-enable the workflow as described there.
+
 ## Plain Node (a VM, bare metal, or a buildpack host)
 
 Install with `npm run install:all`. Run each service from a separate terminal or process manager, with the repository root as the working directory:
@@ -138,6 +282,7 @@ Put a reverse proxy or load balancer with TLS in front of each. Both apps honor 
 - [ ] **Agent scopes.** Each agent's grant on the API includes the scopes it needs (`cart:write`, `orders:read`, `orders:write`), and the storefront asks for them at login. The API checks them for every signed-in agent.
 - [ ] **Retries.** Clients that may retry `POST /orders` send an `Idempotency-Key` header; the API keeps each answer for 24 hours.
 - [ ] **Discovery.** `https://<store>/.well-known/poppy.json` answers with your production `issuer`. Check it with `auth0 poppy doctor <store host>`.
+- [ ] **Monitoring.** `npm run check:live -- https://<store>` passes, and something runs it on a schedule ([the hourly workflow](#monitor-a-deployed-store) or your own). A tenant or custom domain that disappears breaks every agent at discovery, and nothing else tells you.
 - [ ] **Agents.** [Register each agent](tenant-setup.md#5-register-an-agent) with the API, required scopes and `--require-dpop`, and list its metadata URL in `POPPY_AGENTS` (or its Auth0 agent ID in `POPPY_AGENT_IDS` for a linked agent).
 - [ ] **Order limit.** Review `maxOrderCents` in `policy.ts`.
 - [ ] **Secrets.** `AUTH0_SECRET` and the client secret come from your host's secret store, not the repo.
