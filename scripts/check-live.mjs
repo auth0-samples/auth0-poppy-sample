@@ -498,7 +498,7 @@ export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAU
       const message = Array.isArray(resources)
         ? `protected_resources does not list ${store.origin}, so real agents refuse the store at discovery`
         : 'the metadata has no protected_resources (it is missing or null), so real agents refuse the store at discovery';
-      fail('issuer.protected-resources', message, `Poppy is not enabled for this store on the tenant, or the tenant was rebuilt. Run auth0 poppy setup --company-domain ${store.host} ... (${TENANT_SETUP}); while Poppy is in beta, ask Auth0 to add ${store.origin} to the tenant's personal agent company domains.`);
+      fail('issuer.protected-resources', message, `Poppy is not enabled for this store on the tenant, or the tenant was rebuilt. Run auth0 poppy setup --company-domain ${store.host} ... (${TENANT_SETUP}), which configures the tenant's metadata for the store.`);
     }
 
     if (Array.isArray(meta.scopes_supported) && meta.scopes_supported.includes(POPPY_SCOPE)) pass('issuer.scopes', `scopes_supported includes ${POPPY_SCOPE}`);
