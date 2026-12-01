@@ -1,0 +1,83 @@
+name: Deploy
+
+# Deploys the Carts API, then the storefront, to Vercel with scripts/deploy.mjs, and checks the live site afterwards.
+# It runs when apps/ or package.json changes on main, or by hand from the Actions tab. It never runs for a pull request
+# or in a fork. The Vercel token is a secret of the "production" environment: add required reviewers to that
+# environment (Settings, Environments) to approve each deploy before the job starts.
+# One-time setup, rollback and the manual path: docs/deploy.md#deploy-from-github
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "package.json"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to deploy
+        type: choice
+        options:
+          - both
+          - api
+          - web
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Only this repository, and only from main. If you copy this workflow into your own repository, change the name here.
+    if: github.repository == 'auth0-samples/auth0-poppy-sample' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the deploy settings
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_API_PROJECT_ID: ${{ vars.VERCEL_API_PROJECT_ID }}
+          VERCEL_WEB_PROJECT_ID: ${{ vars.VERCEL_WEB_PROJECT_ID }}
+        run: |
+          missing=()
+          [ -n "$VERCEL_TOKEN" ] || missing+=("secret   VERCEL_TOKEN")
+          [ -n "$VERCEL_ORG_ID" ] || missing+=("variable VERCEL_ORG_ID")
+          [ -n "$VERCEL_API_PROJECT_ID" ] || missing+=("variable VERCEL_API_PROJECT_ID")
+          [ -n "$VERCEL_WEB_PROJECT_ID" ] || missing+=("variable VERCEL_WEB_PROJECT_ID")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            {
+              echo "### Deploy is not set up yet"
+              echo
+              echo "Add these to this repository (Settings, Secrets and variables, Actions), or to the \`production\` environment:"
+              echo
+              printf -- '- `%s`\n' "${missing[@]}"
+              echo
+              echo "The steps are in docs/deploy.md#deploy-from-github."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Deploy is not set up::Missing: ${missing[*]}. See docs/deploy.md#deploy-from-github"
+            exit 1
+          fi
+
+      - name: Deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_API_PROJECT_ID: ${{ vars.VERCEL_API_PROJECT_ID }}
+          VERCEL_WEB_PROJECT_ID: ${{ vars.VERCEL_WEB_PROJECT_ID }}
+          LIVE_STORE_URL: ${{ vars.LIVE_STORE_URL }}
+          TARGET: ${{ inputs.target || 'both' }}
+        run: |
+          args=()
+          if [ "$TARGET" != both ]; then args+=(--only "$TARGET"); fi
+          node scripts/deploy.mjs "${args[@]}"
