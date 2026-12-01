@@ -113,46 +113,73 @@ It assumes the two Vercel projects exist and are set up as in [Vercel](#vercel) 
 
 What a deploy does:
 
-1. Exports the commit with `git archive`, so nothing untracked or ignored (`.env.local`, `node_modules`) is uploaded.
-2. Deploys the **Carts API**, then the **storefront**, each with `npx vercel@<pinned version> deploy --prod --yes`. The Vercel CLI takes the team and project from `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` in the environment instead of from `.vercel/project.json`. The version is pinned in `scripts/deploy.mjs` and changes only when someone changes it.
-3. Runs the [live check](#monitor-a-deployed-store) before the first deploy and after the last, for up to two minutes while the new deployment settles. If it still fails, the run fails and prints the [rollback commands](#roll-back). A failure that was already there before the deploy is marked as such. **It never rolls back by itself.**
+1. A **preflight** job, which can't read the token, checks that the [`production` environment is protected](#one-time-setup) and that `VERCEL_TOKEN` isn't a repository secret. If not, it stops there and lists what to fix.
+2. The deploy job waits for a required reviewer to approve it, then installs the Vercel CLI from [`tools/vercel-cli/package-lock.json`](../tools/vercel-cli/package-lock.json) with `npm ci`. That pins one exact version and every dependency's hash; nothing is fetched by version name when the deploy runs.
+3. Exports the commit with `git archive`, so nothing untracked or ignored (`.env.local`, `node_modules`) is uploaded.
+4. Deploys the **Carts API**, then the **storefront**, each with `vercel deploy --prod --yes`. The Vercel CLI takes the team and project from `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` in the environment instead of from `.vercel/project.json`.
+5. Runs the [live check](#monitor-a-deployed-store) before the first deploy and after the last, for up to two minutes while the new deployment settles. If it still fails, the run fails and prints the [rollback commands](#roll-back). A failure that was already there before the deploy is marked as such. **It never rolls back by itself.**
 
 ### One-time setup
 
-You need admin access to the GitHub repository (only admins can set secrets) and a Vercel team member who can deploy to production.
+**Every step here is required. Don't let the workflow deploy until all of them are done;** the preflight refuses to start a deploy until steps 3 and 4 are. Steps 3 to 5 need admin access to the GitHub repository. You also need a Vercel team member who can deploy to production.
 
-1. **Create a Vercel token.** In Vercel, open your account's **Settings → Tokens → Create Token**. Set **Scope** to your Vercel team (not your whole account), and give the token an expiry you will remember to renew. A token acts with the permissions of the account that created it, so create it from an account that can deploy to production in your team and nothing more, such as a dedicated team member.
-2. **Find the IDs.** Your team's ID is under **Team Settings → General → Team ID** (`team_…`). Each project's ID is under **Project → Settings → General → Project ID** (`prj_…`). After `npx vercel link`, `.vercel/project.json` holds both as `orgId` and `projectId`.
-3. **Add the secret and the variables.** Put them in a `production` environment, so only a job that is approved to deploy can read the token. Replace `OWNER/REPO` with your repository:
+1. **Create a Vercel token.** In Vercel, open your account's **Settings → Tokens → Create Token**. Set **Scope** to your Vercel team (not your whole account), and set an expiry. A token can do anything its account can do in that team, on every project, so see [what protects the token](#what-protects-the-token) before you choose the account.
+2. **Find the IDs.** Your team's ID is under **Team Settings → General → Team ID** (`team_…`). Each project's ID is under **Project → Settings → General → Project ID** (`prj_…`). After `vercel link`, `.vercel/project.json` holds both as `orgId` and `projectId`.
+3. **Create the `production` environment, allow only `main`, and require a reviewer.** Replace `OWNER/REPO`, and use the numeric ID of the reviewer (`gh api users/LOGIN --jq .id`) or of a team (`gh api orgs/ORG/teams/SLUG --jq .id`, with `"type": "Team"`):
 
    ```sh
-   gh api --method PUT repos/OWNER/REPO/environments/production      # creates the environment if it is missing
-   gh secret set VERCEL_TOKEN --env production --repo OWNER/REPO       # prompts for the value; it is not echoed
+   gh api --method PUT repos/OWNER/REPO/environments/production --input - <<'JSON'
+   {
+     "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true },
+     "reviewers": [{ "type": "User", "id": 1234567 }]
+   }
+   JSON
+   gh api --method POST repos/OWNER/REPO/environments/production/deployment-branch-policies -f name=main -f type=branch
+   ```
+
+   In the web interface: **Settings → Environments → New environment** `production`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the one rule `main`. Under **Required reviewers**, add at least one person or team. Consider **Prevent self-review**, and clearing **Allow administrators to bypass configured protection rules**.
+4. **Put the token in the environment, and only there.** `VERCEL_TOKEN` must be a secret of `production`, never a repository or organization secret: a repository secret can be read by a workflow on any branch, by anyone who can push one. The preflight fails if a repository-level `VERCEL_TOKEN` exists.
+
+   ```sh
+   gh secret set VERCEL_TOKEN --env production --repo OWNER/REPO        # prompts for the value; it is not echoed
    gh variable set VERCEL_ORG_ID --env production --repo OWNER/REPO --body "team_..."
    gh variable set VERCEL_API_PROJECT_ID --env production --repo OWNER/REPO --body "prj_..."
    gh variable set VERCEL_WEB_PROJECT_ID --env production --repo OWNER/REPO --body "prj_..."
-   gh variable set LIVE_STORE_URL --repo OWNER/REPO --body "https://your-store.example.com"
    ```
 
-   | Name | Kind | Value |
+   | Name | Where | Value |
    |---|---|---|
-   | `VERCEL_TOKEN` | secret | The token from step 1 |
-   | `VERCEL_ORG_ID` | variable | Your Vercel team's ID |
-   | `VERCEL_API_PROJECT_ID` | variable | The Carts API project's ID |
-   | `VERCEL_WEB_PROJECT_ID` | variable | The storefront project's ID |
-   | `LIVE_STORE_URL` | variable, optional | Your store's public https URL, for the deploy check and the [hourly check](#monitor-a-deployed-store). Without it both use `https://driftbeandemo.com` |
+   | `VERCEL_TOKEN` | `production` environment secret | The token from step 1 |
+   | `VERCEL_ORG_ID` | `production` environment secret or variable | Your Vercel team's ID |
+   | `VERCEL_API_PROJECT_ID` | `production` environment secret or variable | The Carts API project's ID |
+   | `VERCEL_WEB_PROJECT_ID` | `production` environment secret or variable | The storefront project's ID |
+   | `LIVE_STORE_URL` | repository variable, optional | Your store's public https URL, for the deploy check and the [hourly check](#monitor-a-deployed-store). Without it both use `https://driftbeandemo.com` |
 
-   The IDs and the URL are not secret. Set them on the repository (leave out `--env production`) if you want them there, for example so the hourly check can read `LIVE_STORE_URL`.
-4. **Optional, and recommended: require approval.** In **Settings → Environments → production**, add **Required reviewers** and, under **Deployment branches**, select `main`. Every deploy then waits for a reviewer, and the token reaches no job before that.
-5. **Try it.** In the **Actions** tab choose **Deploy → Run workflow**. If a secret or variable is missing, the first step fails and lists exactly which.
+   The IDs are not secret; the workflow reads each one from a secret first, then from a variable. A secret's value is masked in logs, so as variables they stay readable in the plan and the rollback commands.
 
-The job runs only in `auth0-samples/auth0-poppy-sample`, and only from `main`. In a copy of this repository, change the repository name in the job's `if:` in `deploy.yml`. It never runs for a pull request or a fork, and the token appears in no log: GitHub masks secrets, and `deploy.mjs` redacts it from everything it prints.
+   **If your organization syncs GitHub secrets from a secrets manager,** create the `production` environment there, with these four values as secrets of that environment (not repository secrets). A sync of that kind usually creates the GitHub environment but not its protection rules: a repository admin then sets step 3's deployment branch rule and required reviewers on the GitHub environment, and the preflight refuses to deploy until they are there.
+5. **Protect `main`, and turn on code owners.** Require pull requests with an approving review before merging to `main`, and **Require review from Code Owners**: [`.github/CODEOWNERS`](../.github/CODEOWNERS) names who must approve changes to the workflows, the deploy scripts and the Vercel CLI's lockfile.
+6. **Try it.** In the **Actions** tab choose **Deploy → Run workflow**. A reviewer approves the `production` deployment, and the run deploys. If a secret or variable is missing, the first step lists exactly which.
+
+The workflow runs only in `auth0-samples/auth0-poppy-sample`, and only from `main`. In a copy of this repository, change the repository name in both jobs' `if:` in `deploy.yml`. It never runs for a pull request or a fork, and the token appears in no log: GitHub masks secrets, and `deploy.mjs` redacts it from everything it prints.
+
+### What protects the token
+
+| Guard | Protects against |
+|---|---|
+| `VERCEL_TOKEN` is a `production` environment secret, and the preflight fails if a repository secret of that name exists | A workflow pushed on any branch reading the token |
+| The environment allows only `main` | Someone with write access editing the `if:` guard on a branch and starting the workflow from there: GitHub refuses the job before the token is available |
+| Required reviewers on the environment | A merge to `main`, or a manual run, deploying without someone approving it |
+| Branch protection and code owners on `main` | A change to the workflow, the deploy script or the CLI's lockfile reaching `main` without its owner's review |
+| The Vercel CLI from a lockfile, actions pinned to commit SHAs, `persist-credentials: false` | A new release of the CLI or of an action running with the token; the job's GitHub token lingering on disk for later steps |
+
+**What remains:** a Vercel token reaches every project in its scope, and Vercel tokens can't be limited to one project. Anyone who gets it can deploy, read environment variables or delete projects across that team. Keep the blast radius small: put the two projects in a **Vercel team of their own**, create the token from an account that is a member of only that team, give it an **expiry**, and renew it on a schedule. Admins who can bypass environment rules, and reviewers who approve without reading, also remain risks that settings can't remove.
 
 ### The two workflows
 
 | Workflow | Runs | Does |
 |---|---|---|
-| [`deploy.yml`](../.github/workflows/deploy.yml) | A push to `main` that changes `apps/**` or `package.json`; **Run workflow**, with a target of `both`, `api` or `web` | Deploys, then checks the live site. One deploy at a time (`deploy-production`); a second waits |
+| [`deploy.yml`](../.github/workflows/deploy.yml) | A push to `main` that changes `apps/**` or `package.json`; **Run workflow**, with a target of `both`, `api` or `web` | Checks the environment's protection, waits for approval, deploys, then checks the live site. One deploy at a time (`deploy-production`); a second waits |
 | [`live-check.yml`](../.github/workflows/live-check.yml) | Hourly, at minute 23; **Run workflow**; and another workflow can call it | Runs the [live check](#monitor-a-deployed-store) and keeps one issue open while it fails |
 
 A change that touches only the docs does not deploy.
@@ -160,7 +187,8 @@ A change that touches only the docs does not deploy.
 ### From your own machine
 
 ```sh
-read -rs VERCEL_TOKEN && export VERCEL_TOKEN      # or skip it: a logged-in Vercel CLI (npx vercel login) is used
+npm --prefix tools/vercel-cli ci                  # once: the pinned Vercel CLI, from its lockfile
+read -rs VERCEL_TOKEN && export VERCEL_TOKEN      # or skip it: a logged-in CLI (tools/vercel-cli/node_modules/.bin/vercel login) is used
 export VERCEL_ORG_ID=team_...
 export VERCEL_API_PROJECT_ID=prj_...
 export VERCEL_WEB_PROJECT_ID=prj_...
@@ -177,15 +205,17 @@ npm run deploy -- --only web    # one project: api or web
 | `--no-verify` | Skip the live check before and after |
 | `--allow-branch` | Deploy a branch other than `main`. Without it the script refuses |
 
-It deploys the commit at `HEAD`, not your working tree, and says when you have uncommitted changes. Exit codes: 0 deployed (and verified), 1 a deploy or the check failed, 2 bad usage or missing configuration.
+It deploys the commit at `HEAD`, not your working tree, and says when you have uncommitted changes. It runs the CLI installed in `tools/vercel-cli`, and refuses, with the install command, if that is missing or isn't the version the lockfile pins. Exit codes: 0 deployed (and verified), 1 a deploy or the check failed, 2 bad usage, missing configuration or no CLI.
+
+To move to a newer Vercel CLI, change the version in `tools/vercel-cli/package.json`, run `npm --prefix tools/vercel-cli install`, review the lockfile diff, and open a pull request. The code owners review it.
 
 ### Roll back
 
-When the live check fails after a deploy, the output ends with the commands for each project that went out. They look like this, with your IDs:
+When the live check fails after a deploy, the output ends with the commands for each project that went out. Run them from the repository root, after `npm --prefix tools/vercel-cli ci`. They look like this, with your IDs:
 
 ```sh
-VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... npx --yes vercel@<version> list --environment production --status READY
-VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... npx --yes vercel@<version> rollback <previous-deployment-url> --token "$VERCEL_TOKEN"
+VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... tools/vercel-cli/node_modules/.bin/vercel list --environment production --status READY --token "$VERCEL_TOKEN"
+VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... tools/vercel-cli/node_modules/.bin/vercel rollback <previous-deployment-url> --token "$VERCEL_TOKEN"
 ```
 
 The first lists the project's production deployments, newest first; take the one before the deploy that failed. Or open the project in Vercel, go to **Deployments**, choose the previous production deployment and **Promote**. A rollback applies to one project, so roll back both when both changed. It does not undo environment variables or Auth0 settings. Vercel can pause automatic assignment of production domains to new deployments after a rollback, so promote the fixed deployment in the dashboard to resume it.

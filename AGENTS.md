@@ -9,6 +9,7 @@ Drift Bean Demo is an Auth0 Poppy reference app:
 - `apps/web`: Next.js App Router storefront using `@auth0/nextjs-auth0`.
 - `apps/carts-api`: Express 5 and TypeScript API using `@auth0/auth0-api-js`; runs with `tsx`.
 - `scripts/`: dependency-free Node 22 ESM setup and diagnostic scripts.
+- `tools/vercel-cli/`: the pinned Vercel CLI that `npm run deploy` runs, installed from its lockfile with `npm --prefix tools/vercel-cli ci`.
 - `docs/`: developer guides.
 
 Guidance assumes the latest Auth0 SDKs and CLI include the Poppy APIs described here. Keep documentation focused on using those APIs, not packaging or release tracking. Do not replace working dependency declarations without checking that the replacement exposes the APIs the app imports.

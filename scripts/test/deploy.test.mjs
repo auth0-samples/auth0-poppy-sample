@@ -1,16 +1,36 @@
 // Tests for scripts/deploy.mjs. No test deploys anything: the Vercel CLI, git and the live check are replaced by mocks,
-// except one test that puts a fake `npx` first on PATH to prove the output of the real child-process plumbing is
-// redacted.
+// except two tests that install a fake Vercel CLI in a temporary tools/vercel-cli, to prove that the real lookup and
+// child-process plumbing run it, refuse a missing or wrong version, and redact the token.
 //
 //   node --test scripts/test/
 
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, test } from 'node:test';
 import { CHECKS } from '../check-live.mjs';
-import { VERCEL_CLI_VERSION, buildPlan, makeRedactor, resolveConfig, rollbackBlock, run } from '../deploy.mjs';
+import { VERCEL_CLI_DIR, VERCEL_CLI_VERSION, buildPlan, findVercelCli, makeRedactor, resolveConfig, rollbackBlock, run } from '../deploy.mjs';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const CLI = `${VERCEL_CLI_DIR}/node_modules/.bin/vercel`;
+const FAKE_CLI = { entry: '/fake/vercel/dist/vc.js', version: VERCEL_CLI_VERSION };
+
+/** A repository root with a fake Vercel CLI installed in tools/vercel-cli: it prints its arguments and two env vars. */
+function fakeRoot({ version = VERCEL_CLI_VERSION, install = true } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'deploy-root-'));
+  if (!install) return root;
+  const pkgDir = join(root, VERCEL_CLI_DIR, 'node_modules', 'vercel');
+  mkdirSync(join(pkgDir, 'dist'), { recursive: true });
+  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'vercel', version, bin: { vc: './dist/vc.js', vercel: './dist/vc.js' } }));
+  writeFileSync(join(pkgDir, 'dist', 'vc.js'), [
+    "console.log('args: ' + process.argv.slice(2).join(' '));",
+    "console.error('project: ' + process.env.VERCEL_PROJECT_ID + ', org: ' + process.env.VERCEL_ORG_ID);",
+    "console.log('https://fake-deploy.vercel.app');",
+  ].join('\n'));
+  return root;
+}
 
 const TOKEN = 'vercel-token-do-not-print';
 const ENV = { VERCEL_TOKEN: TOKEN, VERCEL_ORG_ID: 'team_fakeorg', VERCEL_API_PROJECT_ID: 'prj_fakeapi', VERCEL_WEB_PROJECT_ID: 'prj_fakeweb' };
@@ -31,7 +51,7 @@ function report(failing = []) {
 }
 
 /** Runs the command with every outside effect mocked. `reports` is what the live check answers, in turn (the last repeats). */
-function harness({ env = ENV, git = MAIN, vercel, reports = [report()], checkLive, localLogin = false } = {}) {
+function harness({ env = ENV, git = MAIN, vercel, reports = [report()], checkLive, localLogin = false, cli = FAKE_CLI } = {}) {
   const stdout = capture();
   const stderr = capture();
   const calls = [];
@@ -45,8 +65,9 @@ function harness({ env = ENV, git = MAIN, vercel, reports = [report()], checkLiv
       events.push('export');
       return { dir: '/tmp/fake-source', cleanup: async () => events.push('cleanup') };
     },
-    vercel: async (args, options) => {
-      calls.push({ args, env: options.env, cwd: options.cwd });
+    vercelCli: () => cli,
+    vercel: async (usedCli, args, options) => {
+      calls.push({ cli: usedCli, args, env: options.env, cwd: options.cwd });
       events.push(`deploy:${options.env.VERCEL_PROJECT_ID}`);
       return vercel ? vercel(calls.length, args) : { code: 0, stdout: `https://deploy-${calls.length}.vercel.app\n` };
     },
@@ -164,6 +185,23 @@ describe('configuration', () => {
   test('the pinned Vercel CLI is an exact version, not a range or a tag', () => {
     assert.match(VERCEL_CLI_VERSION, /^\d+\.\d+\.\d+$/);
   });
+
+  test('the lockfile pins that version, and every package comes from the public npm registry with an integrity hash', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, VERCEL_CLI_DIR, 'package.json'), 'utf8'));
+    const lockText = readFileSync(join(ROOT, VERCEL_CLI_DIR, 'package-lock.json'), 'utf8');
+    const lock = JSON.parse(lockText);
+    assert.deepEqual(Object.keys(pkg.devDependencies), ['vercel']);
+    assert.equal(pkg.devDependencies.vercel, VERCEL_CLI_VERSION);
+    assert.equal(lock.packages[''].devDependencies.vercel, VERCEL_CLI_VERSION);
+    assert.equal(lock.packages['node_modules/vercel'].version, VERCEL_CLI_VERSION);
+    const entries = Object.entries(lock.packages).filter(([key]) => key);
+    assert.ok(entries.length > 1);
+    for (const [key, entry] of entries) {
+      assert.ok(entry.resolved?.startsWith('https://registry.npmjs.org/'), `${key} resolves from ${entry.resolved}`);
+      assert.match(entry.integrity ?? '', /^sha512-/, `${key} has an integrity hash`);
+    }
+    assert.doesNotMatch(lockText, /jfrog|artifactory/i);
+  });
 });
 
 describe('--dry-run', () => {
@@ -174,7 +212,9 @@ describe('--dry-run', () => {
     const text = h.all();
     assert.ok(!text.includes(TOKEN));
     assert.match(text, /dry run: nothing will run/);
-    assert.match(text, new RegExp(`VERCEL_PROJECT_ID=prj_fakeapi npx --yes vercel@${VERCEL_CLI_VERSION.replaceAll('.', '\\.')} deploy --prod --yes --token \\*\\*\\*`));
+    assert.ok(text.includes(`VERCEL_PROJECT_ID=prj_fakeapi ${CLI} deploy --prod --yes --token ***`));
+    assert.ok(text.includes(`Vercel CLI: vercel@${VERCEL_CLI_VERSION} from ${VERCEL_CLI_DIR} (installed from the lockfile)`));
+    assert.doesNotMatch(text, /npx/);
     assert.match(text, /Commit:\s+abc1234 on main/);
     assert.match(text, /Dry run: nothing was deployed\./);
     // the plan lists the API first, then the storefront
@@ -200,6 +240,12 @@ describe('--dry-run', () => {
     const h = harness({ env: { ...ENV, VERCEL_ORG_ID: '' } });
     assert.equal(await h.run(['--dry-run']), 2);
   });
+
+  test('works before the CLI is installed, and says how to install it', async () => {
+    const h = harness({ cli: { error: 'not installed', fix: 'install it' } });
+    assert.equal(await h.run(['--dry-run']), 0);
+    assert.match(h.stdout.text, /not installed yet: npm --prefix tools\/vercel-cli ci/);
+  });
 });
 
 describe('deploying', () => {
@@ -209,8 +255,8 @@ describe('deploying', () => {
     assert.deepEqual(h.events, ['check', 'export', 'deploy:prj_fakeapi', 'deploy:prj_fakeweb', 'cleanup', 'check']);
     const [api, web] = h.calls;
     for (const call of [api, web]) {
-      assert.deepEqual(call.args.slice(0, 6), ['--yes', `vercel@${VERCEL_CLI_VERSION}`, 'deploy', '--prod', '--yes', '--token']);
-      assert.equal(call.args[6], TOKEN);
+      assert.deepEqual(call.args, ['deploy', '--prod', '--yes', '--token', TOKEN]);
+      assert.equal(call.cli, FAKE_CLI);
       assert.equal(call.env.VERCEL_ORG_ID, 'team_fakeorg');
       assert.equal(call.cwd, '/tmp/fake-source');
     }
@@ -219,9 +265,33 @@ describe('deploying', () => {
     assert.match(h.stdout.text, /Live check passed/);
   });
 
-  test('it does not deploy "latest": the CLI version is in the arguments', async () => {
+  test('nothing is fetched at deploy time: no npx, no version tag in the arguments', async () => {
     const plan = buildPlan(resolveConfig({ argv: [], env: ENV }).config);
-    for (const step of plan) assert.ok(step.args.includes(`vercel@${VERCEL_CLI_VERSION}`) && !step.args.some((a) => /latest/.test(a)));
+    for (const step of plan) assert.ok(!step.args.some((a) => /npx|vercel@|latest/.test(a)), step.args.join(' '));
+  });
+
+  test('a missing or wrong CLI is refused before anything runs, with the install command', async () => {
+    for (const cli of [{ error: 'The Vercel CLI is not installed in tools/vercel-cli.', fix: 'Run npm --prefix tools/vercel-cli ci' }]) {
+      const h = harness({ cli });
+      assert.equal(await h.run(), 2);
+      assert.match(h.stderr.text, /Cannot deploy: The Vercel CLI is not installed/);
+      assert.match(h.stderr.text, /FIX: Run npm --prefix tools\/vercel-cli ci/);
+      assert.deepEqual(h.events, [], 'no live check, export or deploy');
+    }
+  });
+
+  test('findVercelCli finds the installed CLI, and refuses a missing install or another version', () => {
+    const roots = [fakeRoot(), fakeRoot({ install: false }), fakeRoot({ version: '1.2.3' })];
+    try {
+      const [good, missing, wrong] = roots.map(findVercelCli);
+      assert.equal(good.version, VERCEL_CLI_VERSION);
+      assert.ok(good.entry.endsWith(join('node_modules', 'vercel', 'dist', 'vc.js')));
+      assert.match(missing.error, /not installed/);
+      assert.match(missing.fix, /npm --prefix tools\/vercel-cli ci/);
+      assert.match(wrong.error, new RegExp(`vercel@1\\.2\\.3 installed, but the lockfile pins ${VERCEL_CLI_VERSION.replaceAll('.', '\\.')}`));
+    } finally {
+      for (const root of roots) rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('a failed API deploy stops before the storefront', async () => {
@@ -273,7 +343,7 @@ describe('verifying', () => {
     // what the deploy did not cause is told apart
     assert.match(text, /Failing: dns\.issuer \(already failing before this deploy\), api\.health \(new\)/);
     // the exact commands, for each project, storefront first
-    const prefix = `VERCEL_ORG_ID=team_fakeorg VERCEL_PROJECT_ID=%s npx --yes vercel@${VERCEL_CLI_VERSION}`;
+    const prefix = `VERCEL_ORG_ID=team_fakeorg VERCEL_PROJECT_ID=%s ${CLI}`;
     for (const id of ['prj_fakeweb', 'prj_fakeapi']) {
       const p = prefix.replace('%s', id);
       assert.ok(text.includes(`${p} rollback <previous-deployment-url> --token "$VERCEL_TOKEN"`), id);
@@ -330,24 +400,20 @@ describe('secrets', () => {
     assert.ok(!text.includes(TOKEN));
   });
 
-  test('the real child-process plumbing redacts the token, even when the child prints it', { skip: process.platform === 'win32' }, async () => {
-    dir = mkdtempSync(join(tmpdir(), 'fake-npx-'));
-    const npx = join(dir, 'npx');
-    // A stand-in for npx: it echoes its arguments (the token among them) and prints a deployment URL.
-    writeFileSync(npx, '#!/bin/sh\necho "args: $*"\necho "project: $VERCEL_PROJECT_ID, org: $VERCEL_ORG_ID" >&2\necho "https://fake-deploy.vercel.app"\n');
-    chmodSync(npx, 0o755);
+  test('the real CLI lookup and child-process plumbing run the installed CLI and redact the token it prints', async () => {
+    dir = fakeRoot();
     const stdout = capture();
     const stderr = capture();
     const code = await run({
       argv: ['--no-verify'],
-      env: { ...ENV, PATH: `${dir}${delimiter}${process.env.PATH}` },
-      root: '/nonexistent', stdout, stderr,
+      env: { ...ENV, PATH: '' }, // no PATH: the CLI is found in tools/vercel-cli and run with this Node, not looked up
+      root: dir, stdout, stderr,
       deps: { git: () => MAIN, exportSource: async () => ({ dir, cleanup: async () => {} }) },
     });
-    assert.equal(code, 0);
+    assert.equal(code, 0, stderr.text);
     const text = stdout.text + stderr.text;
     assert.ok(!text.includes(TOKEN), 'the token reached the output');
-    assert.match(text, /args: --yes vercel@[\d.]+ deploy --prod --yes --token \*\*\*/);
+    assert.match(text, /args: deploy --prod --yes --token \*\*\*/);
     assert.match(text, /project: prj_fakeapi, org: team_fakeorg/);
     assert.match(text, /project: prj_fakeweb, org: team_fakeorg/);
     assert.match(text, /✓ Carts API deployed: https:\/\/fake-deploy\.vercel\.app/);

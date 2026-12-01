@@ -1,0 +1,9 @@
+{
+  "name": "driftbean-vercel-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Vercel CLI that scripts/deploy.mjs runs, installed from the lockfile: npm --prefix tools/vercel-cli ci",
+  "devDependencies": {
+    "vercel": "66.4.0"
+  }
+}

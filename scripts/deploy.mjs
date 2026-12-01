@@ -17,9 +17,10 @@
 //
 // It deploys the commit at HEAD, exported with `git archive` into a temporary directory, so nothing untracked or ignored
 // (.env.local, node_modules) is uploaded. It refuses a branch other than main unless you pass --allow-branch.
-// Each project is deployed with `npx --yes vercel@<pinned version> deploy --prod --yes`, with VERCEL_ORG_ID and
-// VERCEL_PROJECT_ID in the child's environment. Root Directory, the framework and every environment variable
-// live in the Vercel projects; this script sets none of them.
+// Each project is deployed with `vercel deploy --prod --yes`, with VERCEL_ORG_ID and VERCEL_PROJECT_ID in the child's
+// environment. The Vercel CLI is the one tools/vercel-cli/package-lock.json pins, installed with
+// `npm --prefix tools/vercel-cli ci`; nothing is fetched when the deploy runs. Root Directory, the framework and every
+// environment variable live in the Vercel projects; this script sets none of them.
 //
 // The live check (scripts/check-live.mjs) runs once before the first deploy, so a failure that was already there can be
 // told from one the deploy caused, and again after the last, for up to two minutes while the new deployment settles.
@@ -27,7 +28,7 @@
 // In GitHub Actions it also appends a short summary to $GITHUB_STEP_SUMMARY.
 //
 // Exit codes: 0 deployed (and verified) or a dry run, 1 a deploy or the verification failed, 2 bad usage, missing
-// configuration or a branch other than main.
+// configuration, the Vercel CLI not installed, or a branch other than main.
 
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -37,8 +38,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkLive, parseOrigin, renderTable } from './check-live.mjs';
 
-/** The Vercel CLI that deploys. Pinned, never `latest`: a deploy must not change because a release shipped. Bump it on purpose. */
-export const VERCEL_CLI_VERSION = '66.4.0';
+const here = dirname(fileURLToPath(import.meta.url));
+/** Where the Vercel CLI is installed from its lockfile, relative to the repository root. */
+export const VERCEL_CLI_DIR = 'tools/vercel-cli';
+export const VERCEL_CLI_INSTALL = `npm --prefix ${VERCEL_CLI_DIR} ci`;
+/** The command to type for the installed CLI, from the repository root. */
+const VERCEL_CLI_COMMAND = `${VERCEL_CLI_DIR}/node_modules/.bin/vercel`;
+/**
+ * The Vercel CLI that deploys: the exact version in tools/vercel-cli/package.json, which its lockfile also pins.
+ * Never `latest`: a deploy must not change because a release shipped. Bump both on purpose.
+ */
+export const VERCEL_CLI_VERSION = JSON.parse(readFileSync(join(here, '..', VERCEL_CLI_DIR, 'package.json'), 'utf8')).devDependencies.vercel;
 export const DEFAULT_STORE_URL = 'https://driftbeandemo.com';
 const VERIFY_WINDOW_MS = 120_000;
 const VERIFY_INTERVAL_MS = 10_000;
@@ -49,7 +59,7 @@ const PROJECTS = {
 };
 const ORDER = ['api', 'web']; // the API first: the storefront calls it
 const VARIABLES = {
-  VERCEL_TOKEN: "a Vercel token for your team (vercel.com/account/tokens, Scope: your team), or log in once with `npx vercel@" + VERCEL_CLI_VERSION + " login` and deploy from your own machine",
+  VERCEL_TOKEN: `a Vercel token for your team (vercel.com/account/tokens, Scope: your team). In GitHub it is a secret of the production environment only. On your own machine you can log in once with \`${VERCEL_CLI_COMMAND} login\` instead`,
   VERCEL_ORG_ID: "your Vercel team's ID (Team Settings, General: Team ID)",
   VERCEL_API_PROJECT_ID: "the Carts API project's ID (Project Settings, General: Project ID)",
   VERCEL_WEB_PROJECT_ID: "the storefront project's ID (Project Settings, General: Project ID)",
@@ -113,19 +123,19 @@ export function buildPlan(config) {
     name: PROJECTS[key].name,
     dir: PROJECTS[key].dir,
     projectId: config.ids[key],
-    args: ['--yes', `vercel@${VERCEL_CLI_VERSION}`, 'deploy', '--prod', '--yes', ...(config.token ? ['--token', config.token] : [])],
+    args: ['deploy', '--prod', '--yes', ...(config.token ? ['--token', config.token] : [])],
     env: { VERCEL_ORG_ID: config.orgId, VERCEL_PROJECT_ID: config.ids[key] },
   }));
 }
 
-const commandLine = (step, redact) => `VERCEL_PROJECT_ID=${step.projectId} npx ${step.args.map((a) => redact(a)).join(' ')}`;
+const commandLine = (step, redact) => `VERCEL_PROJECT_ID=${step.projectId} ${VERCEL_CLI_COMMAND} ${step.args.map((a) => redact(a)).join(' ')}`;
 
 /** The commands that undo a deploy, for the projects that were deployed. `--token "$VERCEL_TOKEN"` stands in for the token. */
 export function rollbackBlock(config, deployed) {
   const auth = config.token ? ' --token "$VERCEL_TOKEN"' : '';
-  const lines = ['Roll back (nothing was rolled back for you). The rollback command needs the production deployment before this one:'];
+  const lines = ['Roll back (nothing was rolled back for you). From the repository root; the rollback command needs the production deployment before this one:'];
   for (const step of [...deployed].reverse()) {
-    const prefix = `VERCEL_ORG_ID=${config.orgId} VERCEL_PROJECT_ID=${step.projectId} npx --yes vercel@${VERCEL_CLI_VERSION}`;
+    const prefix = `VERCEL_ORG_ID=${config.orgId} VERCEL_PROJECT_ID=${step.projectId} ${VERCEL_CLI_COMMAND}`;
     lines.push(
       `  ${step.name}${step.url ? ` (this deploy: ${step.url})` : ''}`,
       `    find it:   ${prefix} list --environment production --status READY${auth}`,
@@ -136,7 +146,28 @@ export function rollbackBlock(config, deployed) {
   return lines;
 }
 
-// ---- The real thing: git, tar, npx. The tests replace these. ---------------------------------------------------------
+// ---- The real thing: git, tar, the Vercel CLI. The tests replace these. ----------------------------------------------
+
+/**
+ * The installed Vercel CLI: `{ entry, version }`, or `{ error, fix }` when it is not installed or is not the pinned
+ * version. The entry is the package's own bin script, run with this Node, so no shell and no PATH lookup are involved.
+ */
+export function findVercelCli(root) {
+  const pkgDir = join(root, VERCEL_CLI_DIR, 'node_modules', 'vercel');
+  let pkg;
+  try {
+    pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
+  } catch {
+    return { error: `The Vercel CLI is not installed in ${VERCEL_CLI_DIR}.`, fix: `Run ${VERCEL_CLI_INSTALL} (it installs vercel@${VERCEL_CLI_VERSION} from the lockfile), then deploy again.` };
+  }
+  if (pkg.version !== VERCEL_CLI_VERSION) {
+    return { error: `${VERCEL_CLI_DIR} has vercel@${pkg.version} installed, but the lockfile pins ${VERCEL_CLI_VERSION}.`, fix: `Run ${VERCEL_CLI_INSTALL} to install the pinned version, then deploy again.` };
+  }
+  const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.vercel;
+  const entry = bin && join(pkgDir, bin);
+  if (!entry || !existsSync(entry)) return { error: `The Vercel CLI in ${VERCEL_CLI_DIR} is incomplete (no ${bin ?? 'bin'}).`, fix: `Run ${VERCEL_CLI_INSTALL} again.` };
+  return { entry, version: pkg.version };
+}
 
 function gitInfo(root) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -165,11 +196,10 @@ function hasLocalLogin(env = process.env) {
   ].filter(Boolean).some((file) => existsSync(file));
 }
 
-/** Runs `npx <args>` and streams its output, line by line, through the redactor. Resolves `{ code, stdout }`; never rejects. */
-function spawnNpx(args, { cwd, env, redact, stdout, stderr }) {
+/** Runs the installed CLI and streams its output, line by line, through the redactor. Resolves `{ code, stdout }`; never rejects. */
+function spawnCli(cli, args, { cwd, env, redact, stdout, stderr }) {
   return new Promise((resolve) => {
-    const win = process.platform === 'win32';
-    const child = spawn(win ? 'npx.cmd' : 'npx', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], shell: win });
+    const child = spawn(process.execPath, [cli.entry, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let collected = '';
     const pump = (stream, sink, keep) => {
       let pending = '';
@@ -197,7 +227,8 @@ export async function run({ argv, env, root, stdout = process.stdout, stderr = p
   const d = {
     git: () => gitInfo(root),
     exportSource: () => exportSource(root),
-    vercel: spawnNpx,
+    vercelCli: () => findVercelCli(root),
+    vercel: spawnCli,
     checkLive,
     sleep,
     now: () => Date.now(),
@@ -239,9 +270,10 @@ export async function run({ argv, env, root, stdout = process.stdout, stderr = p
 
   const plan = buildPlan(config);
   const short = git.sha.slice(0, 7);
+  const cli = d.vercelCli();
   out(`Drift Bean Demo deploy${config.dryRun ? ' (dry run: nothing will run)' : ''}`);
   out(`  Commit:     ${short} on ${git.branch || 'a detached HEAD'}, exported with git archive`);
-  out(`  Vercel CLI: vercel@${VERCEL_CLI_VERSION}, through npx`);
+  out(`  Vercel CLI: vercel@${VERCEL_CLI_VERSION} from ${VERCEL_CLI_DIR} (${cli.error ? `not installed yet: ${VERCEL_CLI_INSTALL}` : 'installed from the lockfile'})`);
   out(`  Team:       VERCEL_ORG_ID=${config.orgId}`);
   out(`  Auth:       ${config.token ? 'VERCEL_TOKEN (shown as ***)' : "the Vercel CLI's own login"}`);
   out(`  Verify:     ${config.verify ? `${config.storeUrl} with check:live, retrying for up to ${VERIFY_WINDOW_MS / 1000} s` : 'skipped (--no-verify)'}`);
@@ -255,6 +287,10 @@ export async function run({ argv, env, root, stdout = process.stdout, stderr = p
   if (config.dryRun) {
     out('Dry run: nothing was deployed.');
     return 0;
+  }
+  if (cli.error) {
+    err(`Cannot deploy: ${cli.error}\nFIX: ${cli.fix}`);
+    return 2;
   }
 
   const summary = [`### Deploy of \`${short}\``, ''];
@@ -289,7 +325,7 @@ export async function run({ argv, env, root, stdout = process.stdout, stderr = p
   try {
     for (const step of plan) {
       out(`▲ Deploying the ${step.name}...`);
-      const result = await d.vercel(step.args, { cwd: source.dir, env: { ...env, ...step.env }, redact, stdout, stderr });
+      const result = await d.vercel(cli, step.args, { cwd: source.dir, env: { ...env, ...step.env }, redact, stdout, stderr });
       if (result.code !== 0) {
         err(`\n✗ The ${step.name} deploy failed (exit ${result.code}).${result.error ? ` ${redact(result.error)}` : ''}`);
         const later = plan.slice(plan.indexOf(step) + 1).map((s) => s.name);
@@ -351,5 +387,5 @@ export async function run({ argv, env, root, stdout = process.stdout, stderr = p
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = await run({ argv: process.argv.slice(2), env: process.env, root: join(dirname(fileURLToPath(import.meta.url)), '..') });
+  process.exitCode = await run({ argv: process.argv.slice(2), env: process.env, root: join(here, '..') });
 }

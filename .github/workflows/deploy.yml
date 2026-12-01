@@ -2,8 +2,11 @@ name: Deploy
 
 # Deploys the Carts API, then the storefront, to Vercel with scripts/deploy.mjs, and checks the live site afterwards.
 # It runs when apps/ or package.json changes on main, or by hand from the Actions tab. It never runs for a pull request
-# or in a fork. The Vercel token is a secret of the "production" environment: add required reviewers to that
-# environment (Settings, Environments) to approve each deploy before the job starts.
+# or in a fork.
+#
+# The Vercel token is a secret of the "production" environment and nowhere else. The environment must allow only the
+# branch main and have required reviewers: the preflight job checks both, and that VERCEL_TOKEN is not a repository
+# secret, before the job that can read the token starts. Until then nothing deploys.
 # One-time setup, rollback and the manual path: docs/deploy.md#deploy-from-github
 
 on:
@@ -31,50 +34,80 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    # Only this repository, and only from main. If you copy this workflow into your own repository, change the name
+    # here and in the deploy job.
+    if: github.repository == 'auth0-samples/auth0-poppy-sample' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No environment: this job can't read environment secrets, so it can tell a repository-level VERCEL_TOKEN apart.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Check that only an approved run on main can read the token
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # true or false, never the value: a repository or organization secret of this name must not exist.
+          REPO_LEVEL_VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
+        run: node scripts/deploy-preflight.mjs
+
   deploy:
-    # Only this repository, and only from main. If you copy this workflow into your own repository, change the name here.
+    needs: preflight
     if: github.repository == 'auth0-samples/auth0-poppy-sample' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Check the deploy settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_API_PROJECT_ID: ${{ vars.VERCEL_API_PROJECT_ID }}
-          VERCEL_WEB_PROJECT_ID: ${{ vars.VERCEL_WEB_PROJECT_ID }}
+          # The IDs can be environment secrets (a secrets manager that syncs to GitHub sets only secrets) or variables.
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || vars.VERCEL_ORG_ID }}
+          VERCEL_API_PROJECT_ID: ${{ secrets.VERCEL_API_PROJECT_ID || vars.VERCEL_API_PROJECT_ID }}
+          VERCEL_WEB_PROJECT_ID: ${{ secrets.VERCEL_WEB_PROJECT_ID || vars.VERCEL_WEB_PROJECT_ID }}
         run: |
           missing=()
-          [ -n "$VERCEL_TOKEN" ] || missing+=("secret   VERCEL_TOKEN")
-          [ -n "$VERCEL_ORG_ID" ] || missing+=("variable VERCEL_ORG_ID")
-          [ -n "$VERCEL_API_PROJECT_ID" ] || missing+=("variable VERCEL_API_PROJECT_ID")
-          [ -n "$VERCEL_WEB_PROJECT_ID" ] || missing+=("variable VERCEL_WEB_PROJECT_ID")
+          [ -n "$VERCEL_TOKEN" ] || missing+=("VERCEL_TOKEN")
+          [ -n "$VERCEL_ORG_ID" ] || missing+=("VERCEL_ORG_ID")
+          [ -n "$VERCEL_API_PROJECT_ID" ] || missing+=("VERCEL_API_PROJECT_ID")
+          [ -n "$VERCEL_WEB_PROJECT_ID" ] || missing+=("VERCEL_WEB_PROJECT_ID")
           if [ "${#missing[@]}" -gt 0 ]; then
             {
               echo "### Deploy is not set up yet"
               echo
-              echo "Add these to this repository (Settings, Secrets and variables, Actions), or to the \`production\` environment:"
+              echo "Add these as secrets of the \`production\` environment (Settings, Environments, production, Environment secrets)."
+              echo "\`VERCEL_TOKEN\` must be an environment secret, never a repository secret. The three IDs may instead be variables of the environment."
               echo
               printf -- '- `%s`\n' "${missing[@]}"
               echo
               echo "The steps are in docs/deploy.md#deploy-from-github."
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Deploy is not set up::Missing: ${missing[*]}. See docs/deploy.md#deploy-from-github"
+            echo "::error title=Deploy is not set up::Missing production environment secrets: ${missing[*]}. See docs/deploy.md#deploy-from-github"
             exit 1
           fi
+
+      - name: Install the Vercel CLI from its lockfile
+        # Install scripts are skipped: the CLI's native binary is a locked optional dependency and needs none.
+        run: npm --prefix tools/vercel-cli ci --ignore-scripts --no-audit --no-fund
 
       - name: Deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_API_PROJECT_ID: ${{ vars.VERCEL_API_PROJECT_ID }}
-          VERCEL_WEB_PROJECT_ID: ${{ vars.VERCEL_WEB_PROJECT_ID }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || vars.VERCEL_ORG_ID }}
+          VERCEL_API_PROJECT_ID: ${{ secrets.VERCEL_API_PROJECT_ID || vars.VERCEL_API_PROJECT_ID }}
+          VERCEL_WEB_PROJECT_ID: ${{ secrets.VERCEL_WEB_PROJECT_ID || vars.VERCEL_WEB_PROJECT_ID }}
           LIVE_STORE_URL: ${{ vars.LIVE_STORE_URL }}
           TARGET: ${{ inputs.target || 'both' }}
         run: |
