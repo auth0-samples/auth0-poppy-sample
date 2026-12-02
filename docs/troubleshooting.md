@@ -41,6 +41,7 @@ Start with `auth0 poppy doctor <your store host>`. It checks your discovery file
 
 | You see | Why | Fix |
 |---|---|---|
+| The Playground fails on its two OAuth-metadata checks with `queryA ENOTFOUND auth.<your store>` | The issuer host, your Auth0 tenant or its custom domain, no longer resolves: the tenant was removed or rebuilt, or the custom domain's CNAME points at nothing | Run `npm run check:live -- https://<your store>`. `dns.issuer` names the CNAME that has no address. Check the tenant's status, then the custom domain's CNAME and its verification in the Auth0 dashboard (**Branding → Custom Domains**) |
 | The Playground stops at discovery | Your tenant's `/.well-known/oauth-authorization-server` doesn't list `protected_resources` including `https://<your store host>` | Ask Auth0 to publish it for your tenant. `npm run doctor` shows the exact value |
 | Discovery says the issuer doesn't match | `auth.issuer` in `poppy.json` isn't exactly `https://<tenant>/` (trailing slash included) | Re-run `auth0 poppy setup` (or `auth0 poppy config`) to rebuild `poppy.json` |
 | Discovery says the domain doesn't match | `POPPY_DOMAIN` or `APP_BASE_URL` isn't the host agents reach | Set it to the public host, rebuild, redeploy |

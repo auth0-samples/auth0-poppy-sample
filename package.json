@@ -20,6 +20,8 @@
     "typecheck": "npm --prefix apps/carts-api run typecheck && npm --prefix apps/web run typecheck",
     "check": "npm run typecheck && npm test && npm --prefix apps/web-express test",
     "doctor": "node scripts/doctor.mjs",
-    "tunnel": "node scripts/tunnel.mjs"
+    "tunnel": "node scripts/tunnel.mjs",
+    "check:live": "node scripts/check-live.mjs",
+    "deploy": "node scripts/deploy.mjs"
   }
 }

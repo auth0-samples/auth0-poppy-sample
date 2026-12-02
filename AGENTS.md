@@ -9,6 +9,7 @@ Drift Bean Demo is an Auth0 Poppy reference app:
 - `apps/web`: Next.js App Router storefront using `@auth0/nextjs-auth0`.
 - `apps/carts-api`: Express 5 and TypeScript API using `@auth0/auth0-api-js`; runs with `tsx`.
 - `scripts/`: dependency-free Node 22 ESM setup and diagnostic scripts.
+- `tools/vercel-cli/`: the pinned Vercel CLI that `npm run deploy` runs, installed from its lockfile with `npm --prefix tools/vercel-cli ci`.
 - `docs/`: developer guides.
 
 Guidance assumes the latest Auth0 SDKs and CLI include the Poppy APIs described here. Keep documentation focused on using those APIs, not packaging or release tracking. Do not replace working dependency declarations without checking that the replacement exposes the APIs the app imports.
@@ -31,6 +32,8 @@ Run from the repository root:
 | Checks | `npm run check` (both app typechecks and API tests) |
 | Scripted-agent checks | `npm run demo`, `npm run smoke` (need the test-agent API running) |
 | Tunnel | `npm run tunnel` (needs ngrok) |
+| Deployed-store check | `npm run check:live -- <store-url> --json` (public requests only; each failure carries a `fix`) |
+| Deploy | `npm run deploy -- --dry-run` prints the plan. A real `npm run deploy` uploads to production: run it only with explicit approval ([docs/deploy.md](docs/deploy.md#deploy-from-github)) |
 
 Before completing any change, run `npm run check`. For API behavior changes, also run `npm run smoke`. Report blocked checks rather than claiming they passed.
 

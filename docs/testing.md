@@ -8,7 +8,7 @@ Three ways to test, from quickest to most complete:
 | [B. As a person](#b-as-a-person) | Browsing, guest carts, sign-in and checkout | An Auth0 tenant |
 | [C. A real agent](#c-a-real-agent-the-poppy-playground) | Discovery, customer approval, browser joins and checkout | A configured tenant and public HTTPS URLs |
 
-Run `auth0 poppy doctor <host>` first (or `npm run doctor` for a local run). It tells you what's wrong before you spend time testing.
+Run `auth0 poppy doctor <host>` first (or `npm run doctor` for a local run). It tells you what's wrong before you spend time testing. For a store that is already deployed, `npm run check:live -- https://<store host>` checks what an agent sees from the outside, with no credentials: DNS and certificates, discovery, the tenant, the API and sign-in. It also runs hourly in GitHub ([Monitor a deployed store](deploy.md#monitor-a-deployed-store)).
 
 ---
 
@@ -130,7 +130,7 @@ Tenant registration and the API allow list are separate requirements.
 auth0 poppy doctor store.ngrok.app
 ```
 
-Then:
+`npm run check:live -- https://store.ngrok.app` runs the same discovery, tenant and API checks without the CLI and prints what is wrong and how to fix it. Then:
 
 1. Open [poppyplayground.dev](https://poppyplayground.dev) and enter `https://store.ngrok.app`.
 2. **Discovery:** the Playground reads `poppy.json`, the protected-resource metadata and the tenant's metadata. Every check should pass; a failure names the field.

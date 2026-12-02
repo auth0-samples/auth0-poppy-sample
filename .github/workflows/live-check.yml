@@ -1,0 +1,109 @@
+name: Live check
+
+# Checks the deployed store the way a real agent meets it (scripts/check-live.mjs), every hour. It needs no secrets: every
+# request is a public GET. While the check fails there is exactly one open issue, "Live demo is failing Poppy checks",
+# updated in place on each failing run and closed, with a "Recovered" comment, on the first run that passes.
+#
+# Run it by hand from the Actions tab. A store_url given there (or by a workflow that calls this one) is checked and
+# reported in the run, but does not open or close the issue: the issue is about the default target only.
+# Docs: docs/deploy.md#monitor-a-deployed-store
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      store_url:
+        description: Store URL to check. Empty means the LIVE_STORE_URL variable, else https://driftbeandemo.com
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      store_url:
+        description: Store URL to check. Empty means the LIVE_STORE_URL variable, else https://driftbeandemo.com
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: live-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # A copy of this repository does not poll the demo store by itself: its scheduled runs start once LIVE_STORE_URL is set.
+    if: github.event_name != 'schedule' || github.repository == 'auth0-samples/auth0-poppy-sample' || vars.LIVE_STORE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Check the live store
+        id: check
+        env:
+          STORE_URL: ${{ inputs.store_url || vars.LIVE_STORE_URL || 'https://driftbeandemo.com' }}
+        run: |
+          code=0
+          node scripts/check-live.mjs "$STORE_URL" --json > report.json || code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Summarize
+        if: always()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/live-check-report.mjs report.json --run-url "$RUN_URL" > summary.md || true
+          cat summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open, update or close the alert issue
+        # Exit code 0 passed, 1 failed; 2 is a bad store_url, which says nothing about the store.
+        if: always() && !inputs.store_url && (steps.check.outputs.exit_code == '0' || steps.check.outputs.exit_code == '1')
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          EXIT_CODE: ${{ steps.check.outputs.exit_code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const title = 'Live demo is failing Poppy checks';
+            const label = 'live-check';
+            const runUrl = process.env.RUN_URL;
+            const passed = process.env.EXIT_CODE === '0';
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', labels: label, per_page: 100 });
+            const existing = issues.find((issue) => !issue.pull_request && issue.title === title);
+
+            if (passed) {
+              if (!existing) return;
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `Recovered: the live check passes again ([run](${runUrl})).` });
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              return;
+            }
+
+            const body = `${fs.readFileSync('summary.md', 'utf8')}\n---\nThis issue is updated in place by the [live check](${runUrl.replace(/\/runs\/\d+$/, '/workflows/live-check.yml')}) and closed when it passes again.\n`;
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
+              return;
+            }
+            try {
+              await github.rest.issues.createLabel({ owner, repo, name: label, color: 'd93f0b', description: 'Opened by the live-check workflow' });
+            } catch (error) {
+              if (error.status !== 422) throw error; // 422: the label already exists
+            }
+            await github.rest.issues.create({ owner, repo, title, body, labels: [label] });
+
+      - name: Fail the run when the check failed
+        if: always() && steps.check.outputs.exit_code != '0'
+        run: |
+          echo "::error title=Live check failed::The summary of this run lists what is wrong and how to fix it."
+          exit 1

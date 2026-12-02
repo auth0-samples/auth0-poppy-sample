@@ -1,0 +1,12 @@
+# Changes to these paths need a review from their owner, once a repository admin turns on "Require review from Code
+# Owners" in main's branch protection. They decide what runs with the Vercel token and what the alert issue says:
+# the workflows, the deploy script and its preflight, the Vercel CLI's lockfile, and the live check and its report.
+# Replace the owner with a team (@org/team) when one owns the deploy.
+
+/.github/workflows/ @brth31
+/.github/CODEOWNERS @brth31
+/scripts/deploy.mjs @brth31
+/scripts/deploy-preflight.mjs @brth31
+/scripts/check-live.mjs @brth31
+/scripts/live-check-report.mjs @brth31
+/tools/vercel-cli/ @brth31
