@@ -137,7 +137,7 @@ What a deploy does:
    gh api --method POST repos/OWNER/REPO/environments/production/deployment-branch-policies -f name=main -f type=branch
    ```
 
-   In the web interface: **Settings → Environments → New environment** `production`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the one rule `main`. Under **Required reviewers**, add at least one person or team. Consider **Prevent self-review**, and clearing **Allow administrators to bypass configured protection rules**.
+   In the web interface: **Settings → Environments → New environment** `production`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the one rule `main`. Under **Required reviewers**, add at least one person or team. Consider **Prevent self-review**, and clearing **Allow administrators to bypass configured protection rules**. Required reviewers are enforced: the preflight stops the deploy without them. The branch rule is strongly recommended but only warned about, because some organizations can't set it on the environment: without it, a collaborator with write access could run the workflow from another branch and read the token.
 4. **Put the token in the environment, and only there.** `VERCEL_TOKEN` must be a secret of `production`, never a repository or organization secret: a repository secret can be read by a workflow on any branch, by anyone who can push one. The preflight fails if a repository-level `VERCEL_TOKEN` exists.
 
    ```sh
@@ -168,7 +168,7 @@ The workflow runs only in `auth0-samples/auth0-poppy-sample`, and only from `mai
 | Guard | Protects against |
 |---|---|
 | `VERCEL_TOKEN` is a `production` environment secret, and the preflight fails if a repository secret of that name exists | A workflow pushed on any branch reading the token |
-| The environment allows only `main` | Someone with write access editing the `if:` guard on a branch and starting the workflow from there: GitHub refuses the job before the token is available |
+| The environment allows only `main` (recommended; the preflight warns if it's missing) | Someone with write access editing the `if:` guard on a branch and starting the workflow from there: GitHub refuses the job before the token is available. Without this rule, that is the remaining risk |
 | Required reviewers on the environment | A merge to `main`, or a manual run, deploying without someone approving it |
 | Branch protection and code owners on `main` | A change to the workflow, the deploy script or the CLI's lockfile reaching `main` without its owner's review |
 | The Vercel CLI from a lockfile, actions pinned to commit SHAs, `persist-credentials: false` | A new release of the CLI or of an action running with the token; the job's GitHub token lingering on disk for later steps |

@@ -19,7 +19,14 @@ const check = (over = {}) => evaluate({ name: 'production', environment: SAFE, p
 
 describe('evaluate', () => {
   test('a protected environment with main only and no repository secret passes, with no notes', () => {
-    assert.deepEqual(check(), { problems: [], notes: [] });
+    assert.deepEqual(check(), { problems: [], warnings: [], notes: [] });
+  });
+
+  test('an environment open to every branch passes with a warning when it has reviewers', () => {
+    const { problems, warnings } = check({ environment: { ...SAFE, deployment_branch_policy: null, protection_rules: [reviewers] } });
+    assert.deepEqual(problems, []);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /from every branch/);
   });
 
   test('a repository or organization VERCEL_TOKEN fails', () => {
@@ -42,13 +49,15 @@ describe('evaluate', () => {
     assert.match(problems.join(' '), /no required reviewers/);
   });
 
-  test('every branch, protected branches, or more than main fails', () => {
-    assert.match(check({ environment: { ...SAFE, deployment_branch_policy: null } }).problems.join(' '), /from every branch/);
-    assert.match(check({ environment: { ...SAFE, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } } }).problems.join(' '), /every protected branch/);
+  test('every branch, protected branches, or more than main warns but does not fail', () => {
+    assert.match(check({ environment: { ...SAFE, deployment_branch_policy: null } }).warnings.join(' '), /from every branch/);
+    assert.deepEqual(check({ environment: { ...SAFE, deployment_branch_policy: null } }).problems, []);
+    assert.match(check({ environment: { ...SAFE, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } } }).warnings.join(' '), /every protected branch/);
     for (const branch_policies of [[], [{ name: 'main', type: 'branch' }, { name: 'release/*', type: 'branch' }], [{ name: '*', type: 'branch' }], [{ name: 'main', type: 'tag' }]]) {
-      const { problems } = check({ policies: { branch_policies } });
-      assert.equal(problems.length, 1, JSON.stringify(branch_policies));
-      assert.match(problems[0], /must be exactly one rule, the branch main/);
+      const { problems, warnings } = check({ policies: { branch_policies } });
+      assert.equal(problems.length, 0, JSON.stringify(branch_policies));
+      assert.equal(warnings.length, 1, JSON.stringify(branch_policies));
+      assert.match(warnings[0], /must be exactly one rule, the branch main/);
     }
   });
 
@@ -83,6 +92,16 @@ describe('run', () => {
     assert.deepEqual(urls, ['https://api.example.test/repos/owner/repo/environments/production', 'https://api.example.test/repos/owner/repo/environments/production/deployment-branch-policies?per_page=100']);
     assert.match(out.text, /Deploy preflight passed/);
     assert.ok(!out.text.includes('gh-token-do-not-print'));
+  });
+
+  test('reviewers but no branch rule: exit 0, with a warning annotation', async () => {
+    const open = { ...SAFE, deployment_branch_policy: null, protection_rules: [reviewers] };
+    const out = capture();
+    const code = await run({ env: { ...env, GITHUB_ACTIONS: 'true' }, stdout: out, stderr: capture(), fetchImpl: async () => answer(200, open) });
+    assert.equal(code, 0);
+    assert.match(out.text, /Deploy preflight passed/);
+    assert.match(out.text, /^::warning title=Deploy branches not limited to main::/m);
+    assert.ok(!out.text.includes('::error'));
   });
 
   test('a 404 means the environment is missing: exit 1, with the fix in the summary', async () => {
