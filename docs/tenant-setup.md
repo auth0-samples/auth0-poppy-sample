@@ -43,7 +43,7 @@ npm run tenant -- --yes --write-env
 It writes `.env.local` and `apps/web/poppy.json` (from the example, until `auth0 poppy setup` writes the real one; a file the CLI wrote is kept). With no `--store-url`, it allows `http://localhost:3000` for callbacks, logout and web origins; with a store URL it adds localhost only when you also pass `--local`. It does not enable browser joins unless you pass `--poppy`. Afterwards, inspect the result with the CLI:
 
 ```sh
-auth0 apps show <storefront-client-id> --json    # anonymous_sessions.active is true
+auth0 apps show <storefront-client-id> --json    # anonymous_sessions.active and oidc_conformant are true
 auth0 apis show http://localhost:4000 --json      # subject_type_authorization.anonymous_user
 ```
 
@@ -51,7 +51,7 @@ The required guest-cart settings are:
 
 | Resource | Setting |
 |---|---|
-| Storefront application | `anonymous_sessions.active: true` |
+| Storefront application | `anonymous_sessions.active: true`, and `oidc_conformant: true` (Auth0 refuses anonymous sessions without it) |
 | Carts API | `subject_type_authorization.anonymous_user.policy: "require_client_grant"` |
 | Anonymous client grant | Storefront client ID, API audience, `subject_type: "anonymous_user"`, scope `cart:write` |
 
