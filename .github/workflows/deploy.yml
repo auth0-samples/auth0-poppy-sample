@@ -4,9 +4,10 @@ name: Deploy
 # It runs when apps/ or package.json changes on main, or by hand from the Actions tab. It never runs for a pull request
 # or in a fork.
 #
-# The Vercel token is a secret of the "production" environment and nowhere else. The environment must allow only the
-# branch main and have required reviewers: the preflight job checks both, and that VERCEL_TOKEN is not a repository
-# secret, before the job that can read the token starts. Until then nothing deploys.
+# The Vercel token is a secret of the "production" environment and nowhere else. Before the job that can read the token
+# starts, the preflight job checks that the environment has required reviewers and that VERCEL_TOKEN is not a
+# repository secret; until both hold, nothing deploys. It also checks that the environment allows only the branch main,
+# but only warns if it doesn't: without that rule, a run that a collaborator starts from another branch could read the token.
 # One-time setup, rollback and the manual path: docs/deploy.md#deploy-from-github
 
 on:
@@ -49,7 +50,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check that only an approved run on main can read the token
+      - name: Check that the token needs an approved run (and warn if it isn't limited to main)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # true or false, never the value: a repository or organization secret of this name must not exist.

@@ -113,7 +113,7 @@ It assumes the two Vercel projects exist and are set up as in [Vercel](#vercel) 
 
 What a deploy does:
 
-1. A **preflight** job, which can't read the token, checks that the [`production` environment is protected](#one-time-setup) and that `VERCEL_TOKEN` isn't a repository secret. If not, it stops there and lists what to fix.
+1. A **preflight** job, which can't read the token, checks that the [`production` environment is protected](#one-time-setup) and that `VERCEL_TOKEN` isn't a repository secret. If the environment is missing, has no required reviewers, or `VERCEL_TOKEN` is a repository secret, it stops there and lists what to fix. If the environment isn't limited to `main`, it only warns, and the deploy goes on.
 2. The deploy job waits for a required reviewer to approve it, then installs the Vercel CLI from [`tools/vercel-cli/package-lock.json`](../tools/vercel-cli/package-lock.json) with `npm ci`. That pins one exact version and every dependency's hash; nothing is fetched by version name when the deploy runs.
 3. Exports the commit with `git archive`, so nothing untracked or ignored (`.env.local`, `node_modules`) is uploaded.
 4. Deploys the **Carts API**, then the **storefront**, each with `vercel deploy --prod --yes`. The Vercel CLI takes the team and project from `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` in the environment instead of from `.vercel/project.json`.
@@ -121,7 +121,7 @@ What a deploy does:
 
 ### One-time setup
 
-**Every step here is required. Don't let the workflow deploy until all of them are done;** the preflight refuses to start a deploy until steps 3 and 4 are. Steps 3 to 5 need admin access to the GitHub repository. You also need a Vercel team member who can deploy to production.
+**Every step here is required. Don't let the workflow deploy until all of them are done;** the preflight refuses to start a deploy until step 4 and step 3's required reviewers are done, but it only warns about step 3's `main`-only rule, so a deploy can go ahead without that rule. Steps 3 to 5 need admin access to the GitHub repository. You also need a Vercel team member who can deploy to production.
 
 1. **Create a Vercel token.** In Vercel, open your account's **Settings → Tokens → Create Token**. Set **Scope** to your Vercel team (not your whole account), and set an expiry. A token can do anything its account can do in that team, on every project, so see [what protects the token](#what-protects-the-token) before you choose the account.
 2. **Find the IDs.** Your team's ID is under **Team Settings → General → Team ID** (`team_…`). Each project's ID is under **Project → Settings → General → Project ID** (`prj_…`). After `vercel link`, `.vercel/project.json` holds both as `orgId` and `projectId`.
@@ -157,7 +157,7 @@ What a deploy does:
 
    The IDs are not secret; the workflow reads each one from a secret first, then from a variable. A secret's value is masked in logs, so as variables they stay readable in the plan and the rollback commands.
 
-   **If your organization syncs GitHub secrets from a secrets manager,** create the `production` environment there, with these four values as secrets of that environment (not repository secrets). A sync of that kind usually creates the GitHub environment but not its protection rules: a repository admin then sets step 3's deployment branch rule and required reviewers on the GitHub environment, and the preflight refuses to deploy until they are there.
+   **If your organization syncs GitHub secrets from a secrets manager,** create the `production` environment there, with these four values as secrets of that environment (not repository secrets). A sync of that kind usually creates the GitHub environment but not its protection rules: a repository admin then sets step 3's deployment branch rule and required reviewers on the GitHub environment. The preflight refuses to deploy until the required reviewers are there, and warns, without stopping, while the branch rule is missing.
 5. **Protect `main`, and turn on code owners.** Require pull requests with an approving review before merging to `main`, and **Require review from Code Owners**: [`.github/CODEOWNERS`](../.github/CODEOWNERS) names who must approve changes to the workflows, the deploy scripts and the Vercel CLI's lockfile.
 6. **Try it.** In the **Actions** tab choose **Deploy → Run workflow**. A reviewer approves the `production` deployment, and the run deploys. If a secret or variable is missing, the first step lists exactly which.
 
@@ -168,12 +168,12 @@ The workflow runs only in `auth0-samples/auth0-poppy-sample`, and only from `mai
 | Guard | Protects against |
 |---|---|
 | `VERCEL_TOKEN` is a `production` environment secret, and the preflight fails if a repository secret of that name exists | A workflow pushed on any branch reading the token |
-| The environment allows only `main` (recommended; the preflight warns if it's missing) | Someone with write access editing the `if:` guard on a branch and starting the workflow from there: GitHub refuses the job before the token is available. Without this rule, that is the remaining risk |
+| The environment allows only `main`, if you set that rule (the preflight warns, but doesn't stop the deploy, when it's missing) | Someone with write access editing the `if:` guard on a branch and starting the workflow from there: GitHub refuses the job before the token is available. Without this rule, nothing stops that run from reading the token |
 | Required reviewers on the environment | A merge to `main`, or a manual run, deploying without someone approving it |
 | Branch protection and code owners on `main` | A change to the workflow, the deploy script or the CLI's lockfile reaching `main` without its owner's review |
 | The Vercel CLI from a lockfile, actions pinned to commit SHAs, `persist-credentials: false` | A new release of the CLI or of an action running with the token; the job's GitHub token lingering on disk for later steps |
 
-**What remains:** a Vercel token reaches every project in its scope, and Vercel tokens can't be limited to one project. Anyone who gets it can deploy, read environment variables or delete projects across that team. Keep the blast radius small: put the two projects in a **Vercel team of their own**, create the token from an account that is a member of only that team, give it an **expiry**, and renew it on a schedule. Admins who can bypass environment rules, and reviewers who approve without reading, also remain risks that settings can't remove.
+**What remains:** a Vercel token reaches every project in its scope, and Vercel tokens can't be limited to one project. Anyone who gets it can deploy, read environment variables or delete projects across that team. Keep the blast radius small: put the two projects in a **Vercel team of their own**, create the token from an account that is a member of only that team, give it an **expiry**, and renew it on a schedule. Admins who can bypass environment rules, and reviewers who approve without reading, also remain risks that settings can't remove. If the environment isn't limited to `main`, add to these any collaborator with write access, who could read the token from a run on another branch.
 
 ### The two workflows
 

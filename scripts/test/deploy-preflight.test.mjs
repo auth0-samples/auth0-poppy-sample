@@ -104,6 +104,19 @@ describe('run', () => {
     assert.ok(!out.text.includes('::error'));
   });
 
+  test('no reviewers and no branch rule: exit 1, and the summary never says the deploy goes ahead', async () => {
+    const open = { ...SAFE, deployment_branch_policy: null, protection_rules: [] };
+    const out = capture();
+    const code = await run({ env: { ...env, GITHUB_ACTIONS: 'true' }, stdout: out, stderr: capture(), fetchImpl: async () => answer(200, open) });
+    assert.equal(code, 1);
+    assert.match(out.text, /Nothing was deployed/);
+    assert.match(out.text, /no required reviewers/);
+    assert.match(out.text, /Also fix this, though it does not stop the deploy on its own/);
+    assert.match(out.text, /from every branch/);
+    assert.ok(!out.text.includes('the deploy goes ahead'));
+    assert.match(out.text, /^::error title=Deploy is not set up safely::1 problem:/m);
+  });
+
   test('a 404 means the environment is missing: exit 1, with the fix in the summary', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'preflight-'));
     try {

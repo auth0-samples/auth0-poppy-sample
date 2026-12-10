@@ -4,11 +4,12 @@
 //
 //   node scripts/deploy-preflight.mjs
 //
-// It fails unless all of these hold:
+// It fails unless both of these hold:
 //   - the "production" environment exists and has at least one required reviewer
-//   - its deployment branches are a custom policy with exactly one rule: the branch main (a warning, not a failure:
-//     some organizations can't set branch rules on the environment, and only collaborators can start a branch run)
 //   - VERCEL_TOKEN is not also a repository or organization secret, which any workflow on any branch could read
+// It warns, without failing, unless the environment's deployment branches are a custom policy with exactly one rule,
+// the branch main: some organizations can't set branch rules on the environment, and only collaborators can start a
+// run from another branch. Without that rule, such a run could read VERCEL_TOKEN.
 //
 // Environment (set by the workflow): GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_TOKEN (read access is enough),
 // REPO_LEVEL_VERCEL_TOKEN ("true" when `secrets.VERCEL_TOKEN` is non-empty in a job without an environment; the
@@ -88,7 +89,12 @@ export async function run({ env, stdout = process.stdout, stderr = process.stder
   } else {
     lines.push(`### Deploy preflight passed`, '', `The ${name} environment exists, it has required reviewers, and VERCEL_TOKEN is not a repository secret.`);
   }
-  if (warnings.length) lines.push('', `Warning: the deploy goes ahead, but the ${name} environment is not limited to main, so a workflow run from another branch could read VERCEL_TOKEN. Only collaborators with write access can start one.`, '', ...warnings.map((w) => `- ${w}`));
+  if (warnings.length) {
+    const lead = problems.length
+      ? `Also fix this, though it does not stop the deploy on its own: the ${name} environment is not limited to main, so a workflow run from another branch could read VERCEL_TOKEN. Only collaborators with write access can start one.`
+      : `Warning: the deploy goes ahead, but the ${name} environment is not limited to main, so a workflow run from another branch could read VERCEL_TOKEN. Only collaborators with write access can start one.`;
+    lines.push('', lead, '', ...warnings.map((w) => `- ${w}`));
+  }
   if (notes.length) lines.push('', 'Worth considering:', '', ...notes.map((n) => `- ${n}`));
   const text = `${lines.join('\n')}\n`;
   stdout.write(text);
