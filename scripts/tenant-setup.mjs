@@ -264,6 +264,9 @@ export function planApi(existing, audience, { dpop = false } = {}) {
 
 export const APP_DEFAULTS = {
   app_type: 'regular_web',
+  // Auth0 refuses anonymous sessions on an app that isn't OIDC-conformant (400 "Non-OIDC-conformant clients are not
+  // supported for anonymous sessions"), so guest carts need it.
+  oidc_conformant: true,
   token_endpoint_auth_method: 'client_secret_post',
   grant_types: ['authorization_code', 'refresh_token'],
 };
@@ -275,7 +278,7 @@ export function planApp(existing, storeUrls = [], { local = storeUrls.length ===
   if (!existing) {
     return {
       action: 'create',
-      fields: ['name', 'app_type', 'token_endpoint_auth_method', 'grant_types', 'callbacks', 'allowed_logout_urls', 'web_origins', ...(loginUri ? ['initiate_login_uri'] : []), 'anonymous_sessions.active'],
+      fields: ['name', 'app_type', 'oidc_conformant', 'token_endpoint_auth_method', 'grant_types', 'callbacks', 'allowed_logout_urls', 'web_origins', ...(loginUri ? ['initiate_login_uri'] : []), 'anonymous_sessions.active'],
       body: {
         name: APP_NAME,
         ...APP_DEFAULTS,
@@ -289,7 +292,7 @@ export function planApp(existing, storeUrls = [], { local = storeUrls.length ===
   }
   const fields = [];
   const body = {};
-  for (const key of ['app_type', 'token_endpoint_auth_method']) {
+  for (const key of ['app_type', 'oidc_conformant', 'token_endpoint_auth_method']) {
     if (existing[key] !== APP_DEFAULTS[key]) {
       fields.push(key);
       body[key] = APP_DEFAULTS[key];

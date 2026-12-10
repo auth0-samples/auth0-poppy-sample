@@ -74,7 +74,7 @@ describe('planApi', () => {
 
 describe('planApp', () => {
   const right = {
-    client_id: 'c1', app_type: 'regular_web', token_endpoint_auth_method: 'client_secret_post', grant_types: ['authorization_code', 'refresh_token'],
+    client_id: 'c1', app_type: 'regular_web', oidc_conformant: true, token_endpoint_auth_method: 'client_secret_post', grant_types: ['authorization_code', 'refresh_token'],
     callbacks: ['http://localhost:3000/auth/callback'], allowed_logout_urls: ['http://localhost:3000'], web_origins: ['http://localhost:3000'], anonymous_sessions: { active: true },
   };
   test('is ok with the local URLs only and no store URL', () => assert.equal(planApp(right, []).action, 'ok'));
@@ -90,10 +90,16 @@ describe('planApp', () => {
     assert.deepEqual(plan.fields, ['grant_types', 'anonymous_sessions.active']);
     assert.deepEqual(plan.body.grant_types, ['authorization_code', 'implicit', 'refresh_token']);
   });
+  test('makes an app that is not OIDC-conformant conformant, since anonymous sessions need it', () => {
+    const plan = planApp({ ...right, oidc_conformant: false }, []);
+    assert.deepEqual(plan.fields, ['oidc_conformant']);
+    assert.equal(plan.body.oidc_conformant, true);
+  });
   test('creates with everything set', () => {
     const plan = planApp(undefined, ['https://a.test']);
     assert.equal(plan.action, 'create');
     assert.equal(plan.body.name, 'Drift Bean Storefront');
+    assert.equal(plan.body.oidc_conformant, true);
     assert.deepEqual(plan.body.anonymous_sessions, { active: true });
     assert.equal(plan.body.initiate_login_uri, 'https://a.test/auth/login');
   });
