@@ -659,7 +659,7 @@ describe('tenant-setup through the Auth0 CLI', () => {
   test('a missing binary exits 2 and says how to install it', async () => {
     const { code, err } = await exec([], { AUTH0_CLI: join(tmp, 'does-not-exist') });
     assert.equal(code, 2);
-    assert.match(err, /^FIX: .*brew install auth0/m);
+    assert.match(err, /^FIX: .*brew install auth0\/auth0-cli\/auth0-beta/m);
     assert.match(err, /scoop install auth0/);
     assert.match(err, /install\.sh \| sh -s -- -b \./);
     assert.match(err, /auth0 login/);

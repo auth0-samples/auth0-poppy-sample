@@ -27,10 +27,13 @@ Starting from nothing? These steps take you from no Auth0 account to a working s
 **2. Install the Auth0 CLI and sign in.**
 
 ```sh
-brew install auth0      # Windows: scoop install auth0
+brew tap auth0/auth0-cli && brew install auth0-beta
+auth0 poppy --help      # the beta build has the poppy and agents commands
 auth0 login             # choose "As a user", then pick your tenant
 auth0 tenants list      # confirms which tenant is active
 ```
+
+On Windows: `scoop bucket add auth0 https://github.com/auth0/scoop-auth0-cli.git; scoop install auth0-beta`. If `auth0 poppy --help` says `unknown command "poppy"`, the stable build is the one that runs, which happens when Homebrew has both builds installed. Link the beta build with `brew unlink auth0 && brew link --overwrite auth0/auth0-cli/auth0-beta`, and check again after you upgrade either build.
 
 **3. Get the code.**
 
