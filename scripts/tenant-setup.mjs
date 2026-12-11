@@ -7,7 +7,7 @@
 //
 // Two ways to sign in:
 //
-//   1. The Auth0 CLI (recommended). Install it (`brew install auth0`), run `auth0 login` once, and pass nothing else.
+//   1. The Auth0 CLI (recommended). Install the beta build (`brew tap auth0/auth0-cli && brew install auth0-beta`), run `auth0 login` once, and pass nothing else.
 //      Management API calls go through `auth0 api ... --tenant <domain>`, so no app is needed in the dashboard.
 //      The tenant is --domain, else the CLI's active tenant (the first line of the plan names it). The login needs
 //      the scopes below; if it lacks one, the FIX line gives the `auth0 login --scopes ...` command to add it.
@@ -87,7 +87,7 @@ const HELP = `Configure an Auth0 tenant for the Drift Bean Demo store (Managemen
 Usage: npm run tenant -- [options]        (or: node scripts/tenant-setup.mjs [options])
 
 Auth: pick one
-  Auth0 CLI (recommended)       install it (macOS/Linux: brew install auth0, Windows: scoop install auth0), then run
+  Auth0 CLI (recommended)       install the beta build (macOS/Linux: brew install auth0/auth0-cli/auth0-beta, Windows: scoop install auth0-beta), then run
                                 auth0 login once. Nothing else is needed: the script calls the Management API with
                                 auth0 api. It uses the CLI's active tenant unless you pass --domain.
                                 env AUTH0_CLI = path of the auth0 binary (default: auth0 on your PATH)
@@ -691,7 +691,7 @@ export function createCliRequest({ bin, tenant, env, run = runCli }) {
   };
 }
 
-export const INSTALL_CLI = 'Install the Auth0 CLI (macOS/Linux: brew install auth0, Windows: scoop install auth0, or curl -sSfL https://raw.githubusercontent.com/auth0/auth0-cli/main/install.sh | sh -s -- -b .), then run: auth0 login';
+export const INSTALL_CLI = 'Install the Auth0 CLI beta build (macOS/Linux: brew install auth0/auth0-cli/auth0-beta, Windows: scoop bucket add auth0 https://github.com/auth0/scoop-auth0-cli.git then scoop install auth0-beta), then run: auth0 login';
 const installFix = (bin) => `${INSTALL_CLI}. Or set AUTH0_CLI to the path of the auth0 binary${bin === 'auth0' ? '' : ` (it is ${bin})`}, or pass M2M credentials instead.`;
 export const LOGIN_FIX = 'Run: auth0 login (or auth0 login --domain <tenant> --client-id <id> --client-secret <secret> for a machine login)';
 

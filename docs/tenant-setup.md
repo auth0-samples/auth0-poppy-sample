@@ -9,11 +9,14 @@ No Auth0 account yet? [Sign up for free](https://auth0.com/signup); signing up c
 On macOS or Linux with Homebrew:
 
 ```sh
-brew install auth0
+brew tap auth0/auth0-cli && brew install auth0-beta
+auth0 poppy --help
 auth0 login
 ```
 
-On Windows, use `scoop install auth0`. For other installation methods, see the CLI's [installation guide](https://github.com/auth0/auth0-cli#installation).
+Use the beta build: step 4's `auth0 poppy setup` and `auth0 agents register` aren't in the stable build yet. If `auth0 poppy --help` says `unknown command "poppy"`, the stable build is the one that runs, which happens when Homebrew has both builds installed. Link the beta build with `brew unlink auth0 && brew link --overwrite auth0/auth0-cli/auth0-beta`, and check again after you upgrade either build.
+
+On Windows, use `scoop bucket add auth0 https://github.com/auth0/scoop-auth0-cli.git; scoop install auth0-beta`. For other installation methods, see the CLI's [installation guide](https://github.com/auth0/auth0-cli#installation).
 
 Choose the tenant for this sample. Tenant settings can affect other applications, so review each setup plan before confirming it.
 
