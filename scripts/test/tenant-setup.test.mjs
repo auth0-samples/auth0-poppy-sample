@@ -661,7 +661,7 @@ describe('tenant-setup through the Auth0 CLI', () => {
     assert.equal(code, 2);
     assert.match(err, /^FIX: .*brew install auth0\/auth0-cli\/auth0-beta/m);
     assert.match(err, /scoop install auth0/);
-    assert.match(err, /install\.sh \| sh -s -- -b \./);
+    assert.ok(!err.includes('install.sh'), 'install.sh installs the stable build, which has no poppy commands');
     assert.match(err, /auth0 login/);
     const bare = mkdtempSync(join(tmpdir(), 'no-path-'));
     try {
