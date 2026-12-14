@@ -1,7 +1,9 @@
+import { readAgentDetectionConfig } from "@/lib/agent-detection";
 import { auth0 } from "@/lib/auth0";
 import { cartsApi } from "@/lib/carts-api";
 import { getDriver } from "@/lib/poppy";
 import { PageHeader } from "../components/ui/PageHeader";
+import { AgentDetectionDebug } from "../components/debug/AgentDetectionDebug";
 import { CodeBlock } from "../components/debug/CodeBlock";
 import { CopyButton } from "../components/debug/CopyButton";
 import { KeyValueList } from "../components/debug/KeyValueList";
@@ -19,6 +21,7 @@ export default async function DebugPage() {
     getDriver()
   ]);
   const whoami = await cartsApi.whoami();
+  const agentDetectionConfigured = readAgentDetectionConfig() !== null;
 
   // Whose anonymous session this is. Without a user session, auth0.poppy.getContext() reports an agent guest as an agent;
   // with one, a leftover anonymous session is a person's guest cart that proxy.ts merges on the next request.
@@ -40,6 +43,8 @@ export default async function DebugPage() {
         <h2 id="ctx">Poppy context</h2>
         <CodeBlock label="auth0.poppy.getContext()" data={poppy} />
       </section>
+
+      <AgentDetectionDebug configured={agentDetectionConfigured} />
 
       <section aria-labelledby="sessions" className="panel">
         <h2 id="sessions">Sessions</h2>

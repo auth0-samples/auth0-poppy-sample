@@ -3,6 +3,7 @@
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createAuth0, requiresAuth } from '@auth0/auth0-express';
+import { readAgentDetectionConfig } from './agent-detection.js';
 import { createCartsApi } from './carts-api.js';
 import { cardFor } from './checkout-options.js';
 import { loadPoppyConfig } from './poppy-config.js';
@@ -36,7 +37,7 @@ const withNotice = (path, key) => `${path}${path.includes('?') ? '&' : '?'}notic
  * `auth0` replaces options the SDK reads from the environment; `cartsApiUrl` and `fetch` point the app at another
  * Carts API. The tests use them to run the app with no tenant and a stub API.
  */
-export function createApp({ auth0 = {}, cartsApiUrl, fetch } = {}) {
+export function createApp({ auth0 = {}, cartsApiUrl, fetch, agentDetection = readAgentDetectionConfig() } = {}) {
   const api = createCartsApi({ baseUrl: cartsApiUrl, fetch });
   const app = express();
   app.disable('x-powered-by');
@@ -113,7 +114,7 @@ export function createApp({ auth0 = {}, cartsApiUrl, fetch } = {}) {
     const caller = await apiCaller(req, res);
     const cart = res.locals.cart ?? (caller.token ? await api.cart(caller) : undefined);
     const cartCount = cart?.ok ? cart.data.items.reduce((n, i) => n + i.quantity, 0) : 0;
-    res.status(statusCode).type('html').send(views.layout({ title, body, caller, agent: res.locals.agent, cartCount }));
+    res.status(statusCode).type('html').send(views.layout({ title, body, caller, agent: res.locals.agent, cartCount, agentDetection }));
   }
 
   /** The cart and catalog as rows, or a failed result. */

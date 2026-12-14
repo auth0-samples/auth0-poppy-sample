@@ -54,7 +54,14 @@ function socialMeta() {
 <meta name="twitter:image" content="${base}/og.jpg">`;
 }
 
-export function layout({ title, body, caller, agent, cartCount = 0 }) {
+function agentDetectionTags(config) {
+  if (!config) return '';
+  return html`
+<script async src="${config.scriptUrl}" data-key="${config.publicKey}"${config.sri ? html` integrity="${config.sri}" crossorigin="anonymous"` : ''}${config.blockTarget ? html` data-block-target="${config.blockTarget}"` : ''}></script>
+<script>window.addEventListener('aad:result',function(e){try{var d=e&&e.detail;if(!d||typeof window.gtag!=='function')return;window.gtag('event','agent_detection',{category:String(d.category||'unknown'),agent_key:String((d.agent&&d.agent.key)||'unknown'),confidence:String((d.agent&&d.agent.confidence)||'none'),action:String(d.action||'allow'),event_id:String(d.eventId||'')});}catch(_){}});</script>`;
+}
+
+export function layout({ title, body, caller, agent, cartCount = 0, agentDetection = null }) {
   const signedIn = caller?.kind === 'session';
   return `<!doctype html>${html`<html lang="en">
 <head>
@@ -63,7 +70,7 @@ export function layout({ title, body, caller, agent, cartCount = 0 }) {
 <title>${title ? `${title} · Drift Bean Demo` : 'Drift Bean Demo: specialty coffee'}</title>
 ${socialMeta()}
 <link rel="stylesheet" href="/styles.css">
-<style>:root { --font-body: Inter, system-ui; --font-mono: "Roboto Mono", ui-monospace; }</style>
+<style>:root { --font-body: Inter, system-ui; --font-mono: "Roboto Mono", ui-monospace; }</style>${agentDetectionTags(agentDetection)}
 </head>
 <body>
 ${agent && html`<div class="driving-banner ${agent.signedIn ? 'signed-in' : 'guest'}" role="status"><span class="banner-tag">Agent</span> Shopping via <code>${agent.url}</code>: ${agent.signedIn ? 'signed in' : 'guest'}</div>`}

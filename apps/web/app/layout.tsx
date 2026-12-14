@@ -2,7 +2,9 @@ import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { Inter, Roboto_Mono } from "next/font/google";
+import { readAgentDetectionConfig } from "@/lib/agent-detection";
 import { getCartCount } from "@/lib/cart-count";
+import { AgentDetection } from "./components/AgentDetection";
 import { CartCountProvider } from "./components/CartCountProvider";
 import { Header } from "./components/Header";
 import "./globals.css";
@@ -29,9 +31,23 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const cartCount = await getCartCount();
+  const agentDetection = readAgentDetectionConfig();
   return (
     <html lang="en" className={`${body.variable} ${mono.variable}`}>
       <body>
+        {agentDetection && (
+          <>
+            <script
+              async
+              src={agentDetection.scriptUrl}
+              data-key={agentDetection.publicKey}
+              integrity={agentDetection.sri}
+              crossOrigin={agentDetection.sri ? "anonymous" : undefined}
+              data-block-target={agentDetection.blockTarget}
+            />
+            <AgentDetection />
+          </>
+        )}
         <aside className="sample-notice" aria-label="Reference website notice">
           <div className="wrap sample-notice-inner">
             <div className="sample-notice-message">
