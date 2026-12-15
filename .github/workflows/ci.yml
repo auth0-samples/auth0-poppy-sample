@@ -37,6 +37,9 @@ jobs:
       - name: Links in the docs resolve
         run: node scripts/check-links.mjs
 
+      - name: Poppy discovery examples match Poppy 1.0
+        run: node scripts/check-poppy-examples.mjs
+
       - name: Typecheck and test
         run: npm run check
 
@@ -63,4 +66,6 @@ jobs:
           AUTH0_SECRET: build-placeholder-build-placeholder-0123456789
           AUTH0_AUDIENCE: http://localhost:4000
           APP_BASE_URL: https://store.example.com
-        run: npm --prefix apps/web run build
+        run: |
+          npm --prefix apps/web run build
+          node scripts/check-poppy-examples.mjs apps/web/poppy.json

@@ -55,6 +55,31 @@ jobs:
           node scripts/check-live.mjs "$STORE_URL" --json > report.json || code=$?
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
 
+      - name: Check with auth0 poppy doctor
+        id: doctor
+        if: always()
+        env:
+          STORE_URL: ${{ inputs.store_url || vars.LIVE_STORE_URL || 'https://driftbeandemo.com' }}
+          CLI_VERSION: 1.41.0-beta.1
+          CLI_SHA256: 78d33df541a47a8ec441a7c196df9827ed91e3153bdcd31012738bbdd749759f
+        run: |
+          tarball="auth0-cli_${CLI_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSL "https://github.com/auth0/auth0-cli/releases/download/v${CLI_VERSION}/${tarball}" -o "/tmp/${tarball}"
+          echo "${CLI_SHA256}  /tmp/${tarball}" | sha256sum -c -
+          tar -xzf "/tmp/${tarball}" -C /tmp auth0
+          host="$(node -e 'console.log(new URL(process.env.STORE_URL).host)')"
+          code=0
+          /tmp/auth0 poppy doctor "$host" --no-input --no-color > doctor.txt 2>&1 || code=$?
+          cat doctor.txt
+          {
+            echo ""
+            echo "### auth0 poppy doctor (v${CLI_VERSION})"
+            echo '```'
+            cat doctor.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+
       - name: Summarize
         if: always()
         env:
@@ -103,7 +128,7 @@ jobs:
             await github.rest.issues.create({ owner, repo, title, body, labels: [label] });
 
       - name: Fail the run when the check failed
-        if: always() && steps.check.outputs.exit_code != '0'
+        if: always() && (steps.check.outputs.exit_code != '0' || steps.doctor.outputs.exit_code != '0')
         run: |
           echo "::error title=Live check failed::The summary of this run lists what is wrong and how to fix it."
           exit 1
