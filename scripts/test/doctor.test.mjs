@@ -103,7 +103,7 @@ describe('doctor against fake servers', () => {
   const poppyFile = (overrides = {}) => ({
     protocol_version: '1.0',
     organization: { name: 'Drift Bean Demo', domain: SHOP },
-    auth: { issuer: `${tenant.url}/`, scopes: { 'cart:write': { description: 'a' }, 'orders:read': { description: 'b' }, 'orders:write': { description: 'c' } } },
+    auth: { issuer: `${tenant.url}/`, scopes: { 'cart:write': 'a', 'orders:read': 'b', 'orders:write': 'c' } },
     web: { browser_session_endpoint: `${tenant.url}/poppy/client123/browser-session`, unscoped: false },
     ...overrides,
   });

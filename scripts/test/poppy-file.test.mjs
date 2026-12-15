@@ -19,7 +19,11 @@ const ENV = { AUTH0_DOMAIN: 'tenant.example.com', AUTH0_CLIENT_ID: 'CLIENT', APP
 const cliFile = () => ({
   protocol_version: '1.0',
   organization: { name: 'Shop', domain: 'shop.example' },
-  auth: { issuer: 'https://auth.shop.example/', scopes: { 'orders:read': { description: 'See your orders', hints: { changes: 'none', personal_data: true } } } },
+  auth: {
+    issuer: 'https://auth.shop.example/',
+    scopes: { 'orders:read': 'See your orders' },
+    scope_hints: { 'orders:read': { changes: 'none', personal_data: true } },
+  },
   apis: [{ type: 'openapi', url: 'https://api.shop.example/openapi.json', description: 'Orders' }],
   web: { browser_session_endpoint: 'https://auth.shop.example/poppy/CLIENT/browser-session', unscoped: false },
 });
@@ -50,6 +54,11 @@ describe('ensurePoppyFile', () => {
     assert.equal(doc.web.unscoped, false, 'the API checks scopes');
     assert.equal(doc.apis, undefined, 'an http API address is not published');
     assert.ok(!('logo_uri' in doc.organization), 'an empty logo is left out');
+    assert.deepEqual(checkPoppyFile(doc), doc);
+    for (const [scope, description] of Object.entries(doc.auth.scopes)) {
+      assert.equal(typeof description, 'string', `auth.scopes.${scope} must be a description string`);
+      assert.ok(doc.auth.scope_hints?.[scope], `auth.scope_hints.${scope} must be present`);
+    }
     assert.equal(ensurePoppyFile({ dir, env: ENV }).action, 'kept');
   });
 
@@ -87,9 +96,13 @@ describe('helpers', () => {
     assert.equal(storeDomain({ organization: { domain: '' } }, { APP_BASE_URL: 'http://localhost:3100' }), 'localhost:3100');
   });
 
-  test('checkPoppyFile wants protocol 1.0, the issuer, the browser session endpoint and a name', () => {
+  test('checkPoppyFile wants protocol 1.0, the issuer, the browser session endpoint, a name, and string scope descriptions', () => {
     assert.equal(checkPoppyFile(cliFile()).organization.name, 'Shop');
     assert.throws(() => checkPoppyFile({ ...cliFile(), protocol_version: '0.4' }), /protocol_version is "0\.4"/);
     assert.throws(() => checkPoppyFile({ ...cliFile(), web: {} }), /web\.browser_session_endpoint/);
+    assert.throws(
+      () => checkPoppyFile({ ...cliFile(), auth: { issuer: 'https://auth.shop.example/', scopes: { 'orders:read': { description: 'See your orders' } } } }),
+      /auth\.scopes must map each scope to a description string.*orders:read/
+    );
   });
 });

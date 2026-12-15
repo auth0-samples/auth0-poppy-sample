@@ -433,10 +433,17 @@ export async function checkLive({ storeUrl, apiUrl: apiOverride, timeout = DEFAU
 
     if (!isObject(auth.scopes)) {
       fail('poppy.scopes', 'auth.scopes is missing', 'Rewrite poppy.json with auth0 poppy setup ... --out apps/web/poppy.json, which lists the API scopes agents may ask for.');
-    } else if (web && !(POPPY_SCOPE in auth.scopes)) {
-      fail('poppy.scopes', `web is present but auth.scopes does not list ${POPPY_SCOPE}`, `Agents need ${POPPY_SCOPE} to join a browser. Rewrite poppy.json with auth0 poppy setup, which adds it, then redeploy.`);
     } else {
-      pass('poppy.scopes', `auth.scopes lists ${Object.keys(auth.scopes).length} scopes${web ? `, ${POPPY_SCOPE} included` : ''}`);
+      const invalidScopes = Object.entries(auth.scopes)
+        .filter(([, value]) => typeof value !== 'string' || !value.trim())
+        .map(([name]) => name);
+      if (invalidScopes.length) {
+        fail('poppy.scopes', `auth.scopes must map each scope to a description string, not an object (invalid: ${invalidScopes.join(', ')})`, 'Put description strings in auth.scopes and hints in auth.scope_hints, or rewrite poppy.json with auth0 poppy setup ... --out apps/web/poppy.json, then redeploy.');
+      } else if (web && !(POPPY_SCOPE in auth.scopes)) {
+        fail('poppy.scopes', `web is present but auth.scopes does not list ${POPPY_SCOPE}`, `Agents need ${POPPY_SCOPE} to join a browser. Rewrite poppy.json with auth0 poppy setup, which adds it, then redeploy.`);
+      } else {
+        pass('poppy.scopes', `auth.scopes lists ${Object.keys(auth.scopes).length} scopes${web ? `, ${POPPY_SCOPE} included` : ''}`);
+      }
     }
 
     if (!web) {
