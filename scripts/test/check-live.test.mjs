@@ -99,7 +99,14 @@ describe('check-live against local servers', () => {
     state.poppyDoc = () => ({
       protocol_version: '1.0',
       organization: { name: 'Test Store', domain: store.host },
-      auth: { issuer: issuerUrl(), scopes: { 'orders:read': { description: 'See orders' }, 'poppy:browser-sign-in': { description: 'Use the website' } } },
+      auth: {
+        issuer: issuerUrl(),
+        scopes: { 'orders:read': 'See orders', 'poppy:browser-sign-in': 'Use the website' },
+        scope_hints: {
+          'orders:read': { changes: 'none', personal_data: true },
+          'poppy:browser-sign-in': { changes: 'none', personal_data: false },
+        },
+      },
       apis: [{ type: 'openapi', url: `${api.url}/openapi.json`, description: 'Orders' }],
       web: { browser_session_endpoint: `${issuerUrl()}poppy/client123/browser-session`, unscoped: false },
     });
@@ -233,6 +240,18 @@ describe('check-live against local servers', () => {
     assert.match(byId(report, 'poppy.issuer').message, /does not end with a slash/);
   });
 
+  test('auth.scopes with object values instead of description strings fails poppy.scopes', async () => {
+    state.poppyDoc = ((doc) => () => ({
+      ...doc(),
+      auth: { ...doc().auth, scopes: { 'orders:read': { description: 'See orders' }, 'poppy:browser-sign-in': 'Use the website' } },
+    }))(state.poppyDoc);
+    const report = await check();
+    const c = byId(report, 'poppy.scopes');
+    assert.equal(c.status, 'fail');
+    assert.match(c.message, /description string.*orders:read/);
+    assert.match(c.fix, /auth\.scope_hints/);
+  });
+
   test('the API answers 200 to an unauthenticated GET /orders', async () => {
     state.orders = (req, res) => (req.headers['poppy-session'] ? json(res, 400, { error: 'invalid_session' }) : json(res, 200, []));
     const report = await check();
@@ -299,7 +318,7 @@ describe('check-live against local servers', () => {
   });
 
   test('poppy.json without the browser sign-in scope fails when web is present', async () => {
-    state.poppyDoc = ((doc) => () => ({ ...doc(), auth: { ...doc().auth, scopes: { 'orders:read': {} } } }))(state.poppyDoc);
+    state.poppyDoc = ((doc) => () => ({ ...doc(), auth: { ...doc().auth, scopes: { 'orders:read': 'See orders' } } }))(state.poppyDoc);
     const c = byId(await check(), 'poppy.scopes');
     assert.equal(c.status, 'fail');
     assert.match(c.message, /poppy:browser-sign-in/);

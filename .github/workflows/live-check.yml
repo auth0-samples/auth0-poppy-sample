@@ -38,6 +38,8 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'auth0-samples/auth0-poppy-sample' || vars.LIVE_STORE_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CLI_VERSION: 1.41.0-beta.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -55,12 +57,55 @@ jobs:
           node scripts/check-live.mjs "$STORE_URL" --json > report.json || code=$?
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
 
+      - name: Check with auth0 poppy doctor
+        id: doctor
+        if: steps.check.outputs.exit_code == '0' || steps.check.outputs.exit_code == '1'
+        env:
+          STORE_URL: ${{ inputs.store_url || vars.LIVE_STORE_URL || 'https://driftbeandemo.com' }}
+          CLI_SHA256: 78d33df541a47a8ec441a7c196df9827ed91e3153bdcd31012738bbdd749759f
+        run: |
+          tarball="auth0-cli_${CLI_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSL "https://github.com/auth0/auth0-cli/releases/download/v${CLI_VERSION}/${tarball}" -o "/tmp/${tarball}"
+          echo "${CLI_SHA256}  /tmp/${tarball}" | sha256sum -c -
+          tar -xzf "/tmp/${tarball}" -C /tmp auth0
+          host="$(node -e 'console.log(new URL(process.env.STORE_URL).host)')"
+          code=0
+          /tmp/auth0 poppy doctor "$host" --no-input --no-color > doctor.txt 2>&1 || code=$?
+          cat doctor.txt
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+
       - name: Summarize
         if: always()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOCTOR_EXIT_CODE: ${{ steps.doctor.outputs.exit_code }}
+          DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
         run: |
           node scripts/live-check-report.mjs report.json --run-url "$RUN_URL" > summary.md || true
+          if [ -f doctor.txt ]; then
+            status="passed"
+            if [ "$DOCTOR_EXIT_CODE" != "0" ]; then
+              status="failed (exit ${DOCTOR_EXIT_CODE:-unknown})"
+            fi
+            {
+              echo ""
+              echo "### auth0 poppy doctor (v${CLI_VERSION}): ${status}"
+              echo '```'
+              node -e '
+                const fs = require("fs");
+                const raw = fs.readFileSync("doctor.txt", "utf8").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, " ");
+                const capped = raw.length > 4000 ? raw.slice(0, 3999).trimEnd() + "…" : raw;
+                const safe = capped.replace(/`/g, "\x27").replace(/@/g, "@\u200D").replace(/#(?=\d)/g, "#\u200D");
+                process.stdout.write(safe.endsWith("\n") ? safe : safe + "\n");
+              '
+              echo '```'
+            } >> summary.md
+          elif [ "$DOCTOR_OUTCOME" = "failure" ]; then
+            {
+              echo ""
+              echo "### auth0 poppy doctor (v${CLI_VERSION}): failed before producing output"
+            } >> summary.md
+          fi
           cat summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -69,7 +114,8 @@ jobs:
         if: always() && !inputs.store_url && (steps.check.outputs.exit_code == '0' || steps.check.outputs.exit_code == '1')
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
-          EXIT_CODE: ${{ steps.check.outputs.exit_code }}
+          CHECK_EXIT_CODE: ${{ steps.check.outputs.exit_code }}
+          DOCTOR_EXIT_CODE: ${{ steps.doctor.outputs.exit_code }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         with:
           script: |
@@ -78,7 +124,7 @@ jobs:
             const title = 'Live demo is failing Poppy checks';
             const label = 'live-check';
             const runUrl = process.env.RUN_URL;
-            const passed = process.env.EXIT_CODE === '0';
+            const passed = process.env.CHECK_EXIT_CODE === '0' && process.env.DOCTOR_EXIT_CODE === '0';
 
             const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', labels: label, per_page: 100 });
             const existing = issues.find((issue) => !issue.pull_request && issue.title === title);
@@ -103,7 +149,7 @@ jobs:
             await github.rest.issues.create({ owner, repo, title, body, labels: [label] });
 
       - name: Fail the run when the check failed
-        if: always() && steps.check.outputs.exit_code != '0'
+        if: always() && (steps.check.outputs.exit_code != '0' || steps.doctor.outputs.exit_code != '0')
         run: |
           echo "::error title=Live check failed::The summary of this run lists what is wrong and how to fix it."
           exit 1

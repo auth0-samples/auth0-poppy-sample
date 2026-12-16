@@ -43,6 +43,20 @@ export function checkPoppyFile(doc) {
   if (missing.length) {
     throw new PoppyConfigError(`apps/web/poppy.json is missing ${missing.join(", ")}, which the storefront needs.`, "Rerun auth0 poppy setup with --app and --company-name (and without --no-web).");
   }
+  if (doc.auth?.scopes !== undefined) {
+    if (!isObject(doc.auth.scopes)) {
+      throw new PoppyConfigError("apps/web/poppy.json auth.scopes must be a JSON object mapping each scope to its description string.", RERUN);
+    }
+    const invalidScopes = Object.entries(doc.auth.scopes)
+      .filter(([, value]) => !text(value))
+      .map(([scope]) => scope);
+    if (invalidScopes.length) {
+      throw new PoppyConfigError(
+        `apps/web/poppy.json auth.scopes must map each scope to a description string, not an object (check ${invalidScopes.join(", ")}). Put hints under auth.scope_hints.`,
+        RERUN
+      );
+    }
+  }
   return doc;
 }
 
