@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks that Poppy discovery documents (the committed examples, or any paths passed as arguments) match Poppy 1.0
-// as `auth0 poppy doctor` validates it: string descriptions in `auth.scopes`, sibling `auth.scope_hints` with valid
-// `changes` and boolean `personal_data`, valid issuer/endpoints, and valid `apis` entries.
+// (§3.1, §4.7) and `auth0 poppy doctor` failure rules: string descriptions in `auth.scopes`, optional `auth.scope_hints`
+// whose entries carry valid `changes` and boolean `personal_data`, valid issuer/endpoints, and valid `apis` entries.
+// Missing scope hints are allowed (Poppy 1.0 treats hints as optional, and `auth0 poppy doctor` only warns on them).
 //
 // Usage: node scripts/check-poppy-examples.mjs [file ...]
 // Exits 1 when any file fails validation.
@@ -59,26 +60,24 @@ export function validatePoppyDocument(doc) {
       }
     }
 
-    if (!isObject(doc.auth.scope_hints)) {
-      problems.push('auth.scope_hints must be a JSON object with hints for each scope');
-    } else {
-      const scopeNames = isObject(doc.auth.scopes) ? Object.keys(doc.auth.scopes) : [];
-      for (const scope of scopeNames) {
-        const hint = doc.auth.scope_hints[scope];
-        if (!isObject(hint)) {
-          problems.push(`auth.scope_hints.${scope} is missing`);
-          continue;
-        }
-        if (!VALID_CHANGES.has(hint.changes)) {
-          problems.push(`auth.scope_hints.${scope}.changes must be one of none, reversible, irreversible; got ${JSON.stringify(hint.changes)}`);
-        }
-        if (typeof hint.personal_data !== 'boolean') {
-          problems.push(`auth.scope_hints.${scope}.personal_data must be a boolean; got ${JSON.stringify(hint.personal_data)}`);
-        }
-      }
-      for (const scope of Object.keys(doc.auth.scope_hints)) {
-        if (isObject(doc.auth.scopes) && !(scope in doc.auth.scopes)) {
-          problems.push(`auth.scope_hints.${scope} is not listed in auth.scopes`);
+    if (doc.auth.scope_hints !== undefined) {
+      if (!isObject(doc.auth.scope_hints)) {
+        problems.push('auth.scope_hints must be a JSON object when present');
+      } else {
+        for (const [scope, hint] of Object.entries(doc.auth.scope_hints)) {
+          if (isObject(doc.auth.scopes) && !(scope in doc.auth.scopes)) {
+            problems.push(`auth.scope_hints.${scope} is not listed in auth.scopes`);
+          }
+          if (!isObject(hint)) {
+            problems.push(`auth.scope_hints.${scope} must be an object with changes and personal_data`);
+            continue;
+          }
+          if (!VALID_CHANGES.has(hint.changes)) {
+            problems.push(`auth.scope_hints.${scope}.changes must be one of none, reversible, irreversible; got ${JSON.stringify(hint.changes)}`);
+          }
+          if (typeof hint.personal_data !== 'boolean') {
+            problems.push(`auth.scope_hints.${scope}.personal_data must be a boolean; got ${JSON.stringify(hint.personal_data)}`);
+          }
         }
       }
     }

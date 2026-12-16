@@ -4,6 +4,7 @@
 //   node --test scripts/test/check-poppy-examples.test.mjs
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -30,13 +31,26 @@ const validDoc = () => ({
 });
 
 describe('check-poppy-examples', () => {
-  test('every committed poppy.example.json passes Poppy 1.0 validation', () => {
-    const failures = checkFiles(DEFAULT_FILES.map((file) => join(ROOT, file)));
+  test('every committed poppy.example.json passes Poppy 1.0 validation and includes hints for every scope', () => {
+    const paths = DEFAULT_FILES.map((file) => join(ROOT, file));
+    const failures = checkFiles(paths);
     assert.deepEqual(failures, []);
+    for (const file of paths) {
+      const doc = JSON.parse(readFileSync(file, 'utf8'));
+      for (const scope of Object.keys(doc.auth.scopes)) {
+        assert.ok(doc.auth.scope_hints?.[scope], `${file} is missing auth.scope_hints.${scope}`);
+      }
+    }
   });
 
-  test('a valid Poppy 1.0 document has no problems', () => {
+  test('a valid Poppy 1.0 document has no problems, with or without optional auth.scope_hints', () => {
     assert.deepEqual(validatePoppyDocument(validDoc()), []);
+    const withoutHints = validDoc();
+    delete withoutHints.auth.scope_hints;
+    assert.deepEqual(validatePoppyDocument(withoutHints), []);
+    const partialHints = validDoc();
+    delete partialHints.auth.scope_hints['poppy:browser-sign-in'];
+    assert.deepEqual(validatePoppyDocument(partialHints), []);
   });
 
   test('rejects object-valued auth.scopes (the shape that breaks auth0 poppy doctor D1)', () => {
@@ -46,15 +60,13 @@ describe('check-poppy-examples', () => {
     assert.ok(problems.some((p) => /auth\.scopes\.orders:read must be a non-empty string/.test(p)));
   });
 
-  test('rejects missing or invalid auth.scope_hints entries and unknown scopes', () => {
+  test('rejects invalid auth.scope_hints entries and unknown scopes', () => {
     const doc = validDoc();
     doc.auth.scope_hints['orders:read'] = { changes: 'unknown', personal_data: 'yes' };
     doc.auth.scope_hints['ghost:scope'] = { changes: 'none', personal_data: false };
-    delete doc.auth.scope_hints['poppy:browser-sign-in'];
     const problems = validatePoppyDocument(doc);
     assert.ok(problems.some((p) => /orders:read\.changes/.test(p)));
     assert.ok(problems.some((p) => /orders:read\.personal_data/.test(p)));
-    assert.ok(problems.some((p) => /poppy:browser-sign-in is missing/.test(p)));
     assert.ok(problems.some((p) => /ghost:scope is not listed in auth\.scopes/.test(p)));
   });
 });

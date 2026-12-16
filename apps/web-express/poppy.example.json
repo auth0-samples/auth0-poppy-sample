@@ -28,8 +28,8 @@
         "personal_data": true
       },
       "poppy:browser-sign-in": {
-        "changes": "irreversible",
-        "personal_data": true
+        "changes": "none",
+        "personal_data": false
       }
     }
   },
